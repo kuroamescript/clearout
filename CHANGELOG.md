@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-04
+
+### Added
+
+- Language field at the right end of the tab row: English or Deutsch. The window switches right away and keeps ticked programs and chosen files. The choice is saved in `~/.config/clearout/language` and also applies to the dialogs and the next start. Without a choice Clearout follows the system language.
+
 ## [0.2.0] - 2026-12-04
 
 ### Changed
@@ -43,5 +49,6 @@ First release.
 - The confirmation dialog warns about files with hard links.
 - The root scripts use a fixed path to `/etc/pacman.conf`, accept only `plasma-desktop` and check every file against `pacman -Qlq`.
 
+[0.3.0]: https://github.com/kuroamescript/clearout/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kuroamescript/clearout/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kuroamescript/clearout/releases/tag/v0.1.0

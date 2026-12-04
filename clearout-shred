@@ -3,8 +3,10 @@
 # Without arguments a file picker opens (folders: right-click in the file manager).
 set -u
 T=Clearout
-LOC=${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}
-msg() { if [ "${LOC:0:2}" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+# Language: the choice made in the Clearout window (en/de) wins, otherwise the system language
+LC=$(head -c 2 "${XDG_CONFIG_HOME:-$HOME/.config}/clearout/language" 2>/dev/null)
+case $LC in de|en) ;; *) LC=${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}; LC=${LC:0:2};; esac
+msg() { if [ "$LC" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 html() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; printf '%s' "$s"; }
 
 if [ $# -eq 0 ]; then

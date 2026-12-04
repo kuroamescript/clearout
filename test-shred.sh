@@ -10,7 +10,7 @@ echo "$*" >> "$KD_LOG"
 case "$*" in *warningcontinuecancel*) [ "${KD_ANTWORT:-ja}" = ja ];; esac
 STUB
 chmod +x "$w/bin/kdialog"; export KD_LOG="$w/log" PATH="$w/bin:$PATH"
-unset LANGUAGE LC_ALL LC_MESSAGES; export LANG=C
+unset LANGUAGE LC_ALL LC_MESSAGES; export LANG=C XDG_CONFIG_HOME="$w/config"
 
 mkdir -p "$w/d/ordner mit leer/unter" "$w/d/ordner mit leer/x"; cd "$w/d"
 echo geheim > "datei 'mit' Leer & <zeichen>.txt"; echo a > "ordner mit leer/unter/a.txt"
@@ -75,6 +75,14 @@ pruef "Hard link: the other name stays as an empty file, the data is gone" '[ ! 
 echo x > "$w/d/de.txt"; : > "$KD_LOG"
 LANG=de_DE.UTF-8 "$hier/clearout-shred" "$w/d/de.txt" 2>/dev/null
 pruef "German system language: German dialog and message" 'grep -q "Endgültig löschen" "$KD_LOG" && grep -q "Fertig: 1" "$KD_LOG"'
+# The language chosen in the Clearout window beats the system language, both ways
+mkdir -p "$XDG_CONFIG_HOME/clearout"; echo en > "$XDG_CONFIG_HOME/clearout/language"; echo x > "$w/d/en.txt"; : > "$KD_LOG"
+LANG=de_DE.UTF-8 "$hier/clearout-shred" "$w/d/en.txt" 2>/dev/null
+pruef "Saved English beats a German system" 'grep -q "Done: 1" "$KD_LOG" && ! grep -q "Fertig" "$KD_LOG"'
+echo de > "$XDG_CONFIG_HOME/clearout/language"; echo x > "$w/d/de2.txt"; : > "$KD_LOG"
+"$hier/clearout-shred" "$w/d/de2.txt" 2>/dev/null
+pruef "Saved German beats an English system" 'grep -q "Fertig: 1" "$KD_LOG"'
+rm -f "$XDG_CONFIG_HOME/clearout/language"
 # install.sh in a fake home with stand-ins: replaces a 0.1.0 installation and leaves the user's own entries alone
 I="$w/inst"; A="$I/.local/share/applications"; mkdir -p "$w/inst-stubs" "$I/.local/bin" "$A" "$I/Schreibtisch" "$I/.local/share/kio/servicemenus"
 for t in xdg-mime kbuildsycoca6 gtk-update-icon-cache; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$AUFRUFE"\n' "$t" > "$w/inst-stubs/$t"; done

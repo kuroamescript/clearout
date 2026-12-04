@@ -3,7 +3,10 @@
 # or a Flatpak (with its data), then offer the leftovers in the home folder.
 set -u
 T=Clearout; H=$HOME
-LOC=${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}; LC=${LOC:0:2}
+# Language: the choice made in the window (en/de) wins, otherwise the system language
+sprache() { LC=$(head -c 2 "${XDG_CONFIG_HOME:-$H/.config}/clearout/language" 2>/dev/null)
+  case $LC in de|en) ;; *) LC=${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}; LC=${LC:0:2};; esac; }
+sprache
 msg() { if [ "$LC" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 SYSTEM='^(plasma-desktop|plasma-login-manager|plasma-nm|plasma-pa|kscreen|bluedevil|kdialog|systemsettings)$'
 APPS=${PE_APPS:-/usr/share/applications}; USERAPPS=$H/.local/share/applications
@@ -185,6 +188,7 @@ else
   if [ -x "$fenster" ] && python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
     tsv=$(mktemp); errf=$(mktemp); printf '%s\n' "${zeilen[@]}" > "$tsv"
     out=$("$fenster" "$tsv" --page "$SEITE" 2>"$errf"); rc=$?
+    sprache   # the language may have been switched in the window
     fehltext=$(tail -n 3 "$errf"); rm -f "$tsv" "$errf"
     if [ $rc -gt 1 ]; then  # 0 = OK, 1 = cancel, anything else = crash: never silently do nothing
       kdialog --title "$T" --error "$(msg "<p>The selection window crashed (code $rc):</p>" "<p>Das Auswahlfenster ist abgestürzt (Code $rc):</p>")<p>$(html "$fehltext" | sed 's/$/<br>/')</p>"; exit 1

@@ -46,7 +46,7 @@ case "$*" in
 esac
 S
 chmod +x "$w/bin/"*; export PE_FENSTER=/nicht/da W="$w" PATH="$w/bin:$PATH" HOME="$w/home"
-unset LANGUAGE LC_ALL LC_MESSAGES; export LANG=C
+unset LANGUAGE LC_ALL LC_MESSAGES XDG_CONFIG_HOME; export LANG=C
 mkdir -p "$HOME/.config/fakeapp" "$HOME/.cache/FakeApp" "$HOME/.config/anderes" "$HOME/.var/app/org.test.App" "$HOME/.local/share/fakeapp-bin"
 echo x > "$HOME/.config/fakeapp/c"; echo x > "$HOME/.cache/FakeApp/c"
 
@@ -212,4 +212,31 @@ rm -f "$W/aufruf"; rootlauf WIEDER $E bash >/dev/null; rc=$?
 pruef "Root: restoring another package is refused, no pacman -S" '[ $rc -ne 0 ] && ! grep -q -- "-S --noconfirm bash" "$W/aufruf" 2>/dev/null'
 neu_conf; rootlauf WIEDER $E plasma-desktop >/dev/null; rc=$?
 pruef "Root: restoring without a recorded block is refused" '[ $rc -ne 0 ] && ! grep -q -- "-S --noconfirm" "$W/aufruf" 2>/dev/null'
+# o) Language choice: the saved choice beats the system language, also for the dialogs after the window
+S="$HOME/.config/clearout/language"; mkdir -p "${S%/*}"; echo de > "$S"; rm -f "$W/tsv"
+PE_FENSTER="$w/fenster-stub" KD_ANTWORT=nein "$hier/clearout" >/dev/null 2>&1
+pruef "Language: saved German beats an English system" 'grep -q -P "^Emoji-Auswahl\tEmojis auswählen\tTeil des Desktops\tkern:" "$W/tsv"'
+printf '#!/usr/bin/env bash\necho en > "$HOME/.config/clearout/language"\necho pkg:fakeapp\n' > "$w/fenster-englisch"; chmod +x "$w/fenster-englisch"
+: > "$W/log"; PE_FENSTER="$w/fenster-englisch" KD_ANTWORT=nein "$hier/clearout" >/dev/null 2>&1
+pruef "Language: switched in the window, the next dialog follows" 'grep -q "This will be removed" "$W/log" && ! grep -q "Das wird entfernt" "$W/log"'
+mkdir -p "$HOME/Dokumente/Ordner"; rm -f "$S"
+sprach_ergebnis=$(QT_QPA_PLATFORM=offscreen python3 - "$hier/clearout-window" <<'PY' 2>&1
+import importlib.machinery, importlib.util, os, sys
+l = importlib.machinery.SourceFileLoader("fenster", sys.argv[1]); sp = importlib.util.spec_from_loader("fenster", l)
+f = importlib.util.module_from_spec(sp); l.exec_module(f); h = os.path.expanduser("~")
+from PyQt6.QtWidgets import QApplication
+app = QApplication([]); w = f.Fenster([("org.x", "", "", "restore:org.x:plasma-desktop")], 1)
+w.dateien_hinzu([h + "/Dokumente/Ordner"]); w.prog.angehakt.add("restore:org.x:plasma-desktop")
+print(w.titel.text(), "|", w.sprache.currentText())
+w.sprache.setCurrentIndex(1)
+zeile, box = w.dat.zeilen["datei:" + h + "/Dokumente/Ordner"]
+etikett = [c.text() for c in zeile.findChildren(f.QLabel) if c.objectName() == "etikett"]
+print(w.titel.text(), "|", w.r_prog.text(), "|", w.zaehler.text(), "|", box.isChecked(), etikett, "|", open(f.SPRACHDATEI).read().strip())
+w.seite(0); beschr = [c.voll for c in w.prog.zeilen["restore:org.x:plasma-desktop"][0].findChildren(f.Gekuerzt) if c.objectName() == "beschr"]
+print(beschr, "|", w.ok.text())
+PY
+)
+pruef "Language: the window starts in the system language" '[ "$(sed -n 1p <<<"$sprach_ergebnis")" = "Delete securely | English" ]'
+pruef "Language: switching translates the window and keeps the ticks" '[ "$(sed -n 2p <<<"$sprach_ergebnis")" = "Sicher löschen | Programme | 1 Eintrag ausgewählt | True ['"'"'Ordner'"'"'] | de" ]'
+pruef "Language: rows from the script follow the switch" '[ "$(sed -n 3p <<<"$sprach_ergebnis")" = "['"'"'Gelöscht, aus dem Paket plasma-desktop wiederherstellbar'"'"'] | Wiederherstellen" ]'
 exit $fehler

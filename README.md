@@ -6,13 +6,13 @@ Remove programs and securely delete files on KDE Plasma by clicking, without ope
 
 Clearout is one window with two tabs. **Programs** removes installed programs together with the settings and data they leave in your home folder. **Files** overwrites files and folders with `shred` before deleting them. It hooks into the places where you already look for these actions: the start menu, the desktop and Dolphin's right-click menu.
 
-The interface follows your system language: German if it is set to German, English otherwise.
+The interface is in English and German. It starts in your system language; the field at the right end of the tab row switches between English and Deutsch right away. Clearout remembers that choice for the window and its dialogs. The entries in Dolphin and the start menu follow the language of your desktop.
 
 | Programs | Files |
 |---|---|
 | ![Programs tab with two programs selected](docs/programs.png) | ![Files tab with three files selected](docs/files.png) |
 
-**Version 0.2.0** · [Changelog](CHANGELOG.md)
+**Version 0.3.0** · [Changelog](CHANGELOG.md)
 
 ## What it does
 
@@ -85,6 +85,7 @@ rm -f ~/.local/share/kio/servicemenus/{clearout-shred,clearout-remove}.desktop
 rm -f ~/.local/share/applications/{clearout,com.shellyorg.shelly}.desktop "$(xdg-user-dir DESKTOP)/Clearout.desktop"
 grep -l '^X-Clearout-Menu=true' ~/.local/share/applications/*.desktop | xargs -r rm -f
 rm -f ~/.local/share/icons/hicolor/scalable/apps/clearout.svg
+rm -rf ~/.config/clearout
 xdg-mime default org.kde.discover.urlhandler.desktop x-scheme-handler/appstream
 kbuildsycoca6
 ```

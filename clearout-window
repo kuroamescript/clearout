@@ -8,10 +8,20 @@ Violet appears only where something is marked for deletion: the logo, ticked box
 import glob, os, sys
 import traceback
 
-LOC = next((os.environ[k] for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "")
+SPRACHDATEI = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "clearout", "language")
+
+def sprache_lesen():
+    """The choice made in the window (en/de) wins, otherwise the system language. The scripts read the same file."""
+    try: s = open(SPRACHDATEI, encoding="utf-8").read(2)
+    except OSError: s = ""
+    if s in ("de", "en"): return s
+    loc = next((os.environ[k] for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "")
+    return "de" if loc.startswith("de") else "en"
+
+SPRACHE = sprache_lesen()
 
 def tr(en, de):
-    return de if LOC.startswith("de") else en
+    return de if SPRACHE == "de" else en
 
 def _absturz(*fehler):
     """Every unhandled error (imports included) ends with code 2. Code 1 is reserved for cancelling."""
@@ -53,6 +63,8 @@ QComboBox {{ min-width: {S(200)}px; padding-right: {S(38)}px; }}
 QComboBox:focus {{ border: 2px solid {FOKUS}; padding: 9px {S(38) - 1}px 9px 11px; }}
 QComboBox:hover, QLineEdit:hover {{ background: {HOVER}; }}
 QComboBox::drop-down {{ border: 0; width: 0; }}
+QComboBox#sprache {{ min-width: 0; padding: 6px {S(34)}px 6px 12px; font-size: {P(14)}; }}
+QComboBox#sprache:focus {{ padding: 5px {S(34) - 1}px 5px 11px; }}
 QComboBox QAbstractItemView {{ background: {FLAECHE}; border: 1px solid {RAND}; selection-background-color: {HOVER}; outline: 0; padding: 4px; }}
 QListWidget {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 10px; outline: 0; padding: 4px; }}
 QListWidget::item:hover {{ background: {HOVER}; }}
@@ -92,13 +104,15 @@ def symbol_index():
     h = os.path.expanduser("~")
     ordner = ["/usr/share/applications", f"{h}/.local/share/applications",
               f"{h}/.local/share/flatpak/exports/share/applications", "/var/lib/flatpak/exports/share/applications"]
-    nach_stamm, nach_programm = {}, {}
+    nach_stamm, nach_programm, texte = {}, {}, {}
     for o in ordner:
         for pfad in glob.glob(f"{o}/*.desktop"):
-            icon = prog = None
+            icon = prog = None; t = texte.setdefault(os.path.basename(pfad)[:-8], {})
             try:
                 for z in open(pfad, encoding="utf-8", errors="replace"):
                     if z.startswith("[Desktop Action"): break
+                    k, _, v = z.partition("=")
+                    if k in ("Name", "Name[de]", "Comment", "Comment[de]"): t.setdefault(k, v.strip())
                     if z.startswith("Icon=") and icon is None: icon = z[5:].strip()
                     if z.startswith("Exec=") and prog is None:
                         teile = [t for t in z[5:].split() if t != "env" and "=" not in t]
@@ -108,7 +122,7 @@ def symbol_index():
             if icon:
                 nach_stamm.setdefault(os.path.basename(pfad)[:-8], icon)
                 if prog: nach_programm.setdefault(prog, icon)
-    SYMBOLE["stamm"], SYMBOLE["prog"] = nach_stamm, nach_programm
+    SYMBOLE["stamm"], SYMBOLE["prog"], SYMBOLE["texte"] = nach_stamm, nach_programm, texte
     return SYMBOLE
 
 def symbolname(tag):
@@ -117,6 +131,12 @@ def symbolname(tag):
     if art == "restore": return ix["stamm"].get(rest.split(":")[0])
     if art == "fp": return ix["stamm"].get(rest, rest)
     return ix["prog"].get(rest) or ix["stamm"].get(rest) or ix["stamm"].get("org.kde." + rest) or rest
+
+def starter_text(datei, name, beschr):
+    """Name and comment of a launcher in the window's language (rows from the script come in the language it started with)."""
+    t = symbol_index()["texte"].get(datei[:-8] if datei.endswith(".desktop") else datei, {})
+    if SPRACHE == "de": return t.get("Name[de]") or t.get("Name") or name, t.get("Comment[de]") or t.get("Comment") or beschr
+    return t.get("Name") or name, t.get("Comment") or beschr
 
 def kachel(name, g):
     """Neutral tile with the first letter, used when there is no icon."""
@@ -193,7 +213,7 @@ class Suchfeld(QLineEdit):
         super().paintEvent(e)
         m = QPainter(self); g = S(18); m.drawPixmap(12, (self.height() - g) // 2, glyphe("lupe", GEDAEMPFT, g))
 
-class Sortierung(QComboBox):
+class Klappfeld(QComboBox):
     """Dropdown with a drawn chevron, so it reads as a dropdown."""
     def minimumSizeHint(self): return self.sizeHint()   # never squeeze the text under the chevron
     def paintEvent(self, e):
@@ -309,29 +329,30 @@ class Fenster(QDialog):
         self.titel = QLabel("", objectName="titel"); self.unter = QLabel("", objectName="unter")
         self.titel.setWordWrap(True); self.unter.setWordWrap(True)
         text.addWidget(self.titel); text.addWidget(self.unter)
-        self.hinweis = QLabel(tr("“Part of the desktop” means that only the files of this one component are removed. The rest of your desktop stays.",
-                                 "„Teil des Desktops“ heißt: Es verschwinden nur die Dateien dieses einen Bausteins, der Rest deines Desktops bleibt."),
-                              objectName="hinweis")
+        self.hinweis = QLabel("", objectName="hinweis")
         self.hinweis.setWordWrap(True)
         self.hat_baustein = any(tag.startswith("kern:") for *_, tag in self.daten); text.addWidget(self.hinweis)
         kopf.addLayout(text, 1); wurzel.addLayout(kopf)
         linie = QFrame(objectName="linie"); linie.setFixedHeight(1); wurzel.addWidget(linie)
 
         reiter = QHBoxLayout(); reiter.setContentsMargins(28, 16, 28, 0); reiter.setSpacing(8)
-        self.r_prog = QPushButton(tr("Programs", "Programme"), objectName="reiter"); self.r_dat = QPushButton(tr("Files", "Dateien"), objectName="reiter")
+        self.r_prog = QPushButton(objectName="reiter"); self.r_dat = QPushButton(objectName="reiter")
         for i, r in enumerate((self.r_prog, self.r_dat)):
             r.setCheckable(True); r.setAutoExclusive(True); r.setAutoDefault(False); r.setCursor(Qt.CursorShape.PointingHandCursor)
             r.clicked.connect(lambda _, i=i: self.seite(i)); reiter.addWidget(r)
-        reiter.addStretch(1); wurzel.addLayout(reiter)
+        reiter.addStretch(1)
+        # Language at the end of the tab row: in the header it would squeeze the title at large fonts
+        self.sprache = Klappfeld(objectName="sprache"); self.sprache.addItems(["English", "Deutsch"])   # each language in its own words
+        self.sprache.setCurrentIndex(int(SPRACHE == "de")); self.sprache.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sprache.currentIndexChanged.connect(self.umstellen); reiter.addWidget(self.sprache); wurzel.addLayout(reiter)
 
         self.stapel = QStackedLayout()
         # Tab 1: programs
         s1 = QWidget(); v1 = QVBoxLayout(s1); v1.setContentsMargins(28, 12, 28, 16); v1.setSpacing(12)
         oben = QHBoxLayout(); oben.setSpacing(12)
-        self.suche = Suchfeld(); self.suche.setPlaceholderText(tr("Search programs …", "Programme durchsuchen …")); self.suche.setClearButtonEnabled(True)
-        self.suche.setAccessibleName(tr("Search programs", "Programme durchsuchen"))
+        self.suche = Suchfeld(); self.suche.setClearButtonEnabled(True)
         self.suche.textChanged.connect(self.filtern); oben.addWidget(self.suche, 1)
-        self.sort = Sortierung(); self.sort.setIconSize(QSize(S(18), S(18))); self.sort.setAccessibleName(tr("Sort order", "Sortierung"))
+        self.sort = Klappfeld(); self.sort.setIconSize(QSize(S(18), S(18)))
         for text in ("Name (A – Z)", "Name (Z – A)"): self.sort.addItem(gezeichnet("sortieren", GEDAEMPFT, S(18)), text)
         self.sort.setCursor(Qt.CursorShape.PointingHandCursor); self.sort.currentIndexChanged.connect(self.bauen); oben.addWidget(self.sort)
         v1.addLayout(oben); v1.addWidget(self.prog.liste, 1)
@@ -340,27 +361,52 @@ class Fenster(QDialog):
         # Tab 2: files
         s2 = QWidget(); v2 = QVBoxLayout(s2); v2.setContentsMargins(28, 12, 28, 16); v2.setSpacing(12)
         knoepfe = QHBoxLayout(); knoepfe.setSpacing(12)
-        self.k_datei = QPushButton(tr("Choose files …", "Dateien wählen …")); self.k_ordner = QPushButton(tr("Choose a folder …", "Ordner wählen …"))
+        self.k_datei, self.k_ordner = QPushButton(), QPushButton()
         for k in (self.k_datei, self.k_ordner): k.setCursor(Qt.CursorShape.PointingHandCursor); k.setAutoDefault(False); knoepfe.addWidget(k)
         self.k_datei.clicked.connect(self.dateien_waehlen); self.k_ordner.clicked.connect(self.ordner_waehlen)
         knoepfe.addStretch(1); v2.addLayout(knoepfe)
         self.dat_hinweis = QLabel("", objectName="hinweis"); self.dat_hinweis.setWordWrap(True); self.dat_hinweis.setVisible(False)
         v2.addWidget(self.dat_hinweis); v2.addWidget(self.dat.liste, 1)
-        self.dat_leer = QLabel(tr("Nothing selected yet.\nDrag files or folders into this window or use the buttons above.",
-                                   "Noch nichts ausgewählt.\nZiehe Dateien oder Ordner in dieses Fenster oder nutze die Knöpfe oben."), objectName="ablage")
+        self.dat_leer = QLabel("", objectName="ablage")
         self.dat_leer.setAlignment(Qt.AlignmentFlag.AlignCenter); self.dat_leer.setWordWrap(True); v2.addWidget(self.dat_leer, 1)
         for s in (s1, s2): self.stapel.addWidget(s)
         wurzel.addLayout(self.stapel, 1)
 
         fuss = QFrame(objectName="fuss"); f = QHBoxLayout(fuss); f.setContentsMargins(34, 14, 28, 16); f.setSpacing(12)
         self.zaehler = QLabel("", objectName="zaehler"); f.addWidget(self.zaehler, 1)
-        nein = QPushButton(tr("Cancel", "Abbrechen")); nein.setIcon(gezeichnet("kreuz", TEXT, S(16))); nein.setIconSize(QSize(S(16), S(16))); nein.setAutoDefault(False)
+        self.nein = nein = QPushButton(); nein.setIcon(gezeichnet("kreuz", TEXT, S(16))); nein.setIconSize(QSize(S(16), S(16))); nein.setAutoDefault(False)
         nein.setCursor(Qt.CursorShape.PointingHandCursor); nein.clicked.connect(self.reject)
-        self.ok = QPushButton(tr("Remove", "Entfernen"), objectName="ok"); self.ok.setIcon(gezeichnet("muell", "#ffffff", S(16), AUS_TEXT)); self.ok.setIconSize(QSize(S(16), S(16))); self.ok.setDefault(True)
+        self.ok = QPushButton(objectName="ok"); self.ok.setIcon(gezeichnet("muell", "#ffffff", S(16), AUS_TEXT)); self.ok.setIconSize(QSize(S(16), S(16))); self.ok.setDefault(True)
         self.ok.setCursor(Qt.CursorShape.PointingHandCursor); self.ok.clicked.connect(self.accept)
         f.addWidget(nein); f.addWidget(self.ok); wurzel.addWidget(fuss)
-        self.bauen(); self.dateien_hinzu([]); self.seite(seite)
+        self.abgelehnt = []; self.texte(); self.bauen(); self.dateien_zeigen(); self.seite(seite)
         (self.suche, self.k_datei)[seite].setFocus()   # start where the page's work begins, not on a tab
+
+    def texte(self):
+        """The fixed texts; set again when the language changes."""
+        self.hinweis.setText(tr("“Part of the desktop” means that only the files of this one component are removed. The rest of your desktop stays.",
+                                "„Teil des Desktops“ heißt: Es verschwinden nur die Dateien dieses einen Bausteins, der Rest deines Desktops bleibt."))
+        self.sprache.setAccessibleName(tr("Language", "Sprache"))
+        self.r_prog.setText(tr("Programs", "Programme")); self.r_dat.setText(tr("Files", "Dateien"))
+        self.suche.setPlaceholderText(tr("Search programs …", "Programme durchsuchen …")); self.suche.setAccessibleName(tr("Search programs", "Programme durchsuchen"))
+        self.sort.setAccessibleName(tr("Sort order", "Sortierung"))
+        self.k_datei.setText(tr("Choose files …", "Dateien wählen …")); self.k_ordner.setText(tr("Choose a folder …", "Ordner wählen …"))
+        self.dat_leer.setText(tr("Nothing selected yet.\nDrag files or folders into this window or use the buttons above.",
+                                 "Noch nichts ausgewählt.\nZiehe Dateien oder Ordner in dieses Fenster oder nutze die Knöpfe oben."))
+        self.nein.setText(tr("Cancel", "Abbrechen"))
+
+    def umstellen(self, i):
+        """Switch the language right away and remember it for the window and the dialogs that follow."""
+        global SPRACHE
+        SPRACHE = ("en", "de")[i]
+        try:
+            os.makedirs(os.path.dirname(SPRACHDATEI), exist_ok=True)
+            with open(SPRACHDATEI, "w", encoding="utf-8") as f: f.write(SPRACHE + "\n")
+        except OSError:
+            pass   # the window still switches, the choice is just not remembered
+        gemerkt = self.dat.reihenfolge(); self.dat.leeren()
+        for t in gemerkt: self.datei_zeile(t[len("datei:"):])
+        self.texte(); self.bauen(); self.dateien_zeigen(); self.seite(self.i)
 
     def seite(self, i):
         self.i = i; self.stapel.setCurrentIndex(i); (self.r_prog, self.r_dat)[i].setChecked(True)
@@ -377,6 +423,12 @@ class Fenster(QDialog):
         """Rebuild the program list in the chosen order; ticks are kept."""
         self.prog.leeren()
         for name, beschr, hinweis, tag in sorted(self.daten, key=lambda z: z[0].lower(), reverse=self.sort.currentIndex() == 1):
+            art, _, rest = tag.partition(":")
+            if art == "kern":
+                name, beschr = starter_text(rest, name, beschr); hinweis = tr("Part of the desktop", "Teil des Desktops")
+            elif art == "restore":
+                paket = rest.partition(":")[2]
+                beschr = tr(f"Deleted, can be restored from the package {paket}", f"Gelöscht, aus dem Paket {paket} wiederherstellbar")
             self.prog.zeile(name, beschr, hinweis, tag, programm_symbol(tag, name, S(40)), f"{name} {beschr} {tag}".lower())
         self.filtern(self.suche.text())
 
@@ -399,13 +451,19 @@ class Fenster(QDialog):
             if geschuetzt(p): abgelehnt.append(kurz(p)); continue
             # Names with a line break or tab don't fit the line-based output and are skipped
             if tag in self.dat.zeilen or not os.path.lexists(p) or "\n" in p or "\t" in p: continue
-            self.dat.angehakt.add(tag); name = os.path.basename(p) or p
-            self.dat.zeile(name, kurz(os.path.dirname(p)), tr("Folder", "Ordner") if os.path.isdir(p) and not os.path.islink(p) else "",
-                           tag, datei_symbol(p, name, S(40)), p.lower())
+            self.dat.angehakt.add(tag); self.datei_zeile(p)
+        self.abgelehnt = abgelehnt; self.dateien_zeigen()
+
+    def datei_zeile(self, p):
+        name = os.path.basename(p) or p
+        self.dat.zeile(name, kurz(os.path.dirname(p)), tr("Folder", "Ordner") if os.path.isdir(p) and not os.path.islink(p) else "",
+                       "datei:" + p, datei_symbol(p, name, S(40)), p.lower())
+
+    def dateien_zeigen(self):
         self.dat_hinweis.setText(tr("Not added because they are too important for the system or for your home folder: {}. Pick single files or folders inside them instead.",
                                     "Nicht hinzugefügt, weil zu wichtig fürs System oder für dein Home-Verzeichnis: {}. Wähle stattdessen einzelne Dateien oder Ordner darin.")
-                                 .format(", ".join(abgelehnt)))
-        self.dat_hinweis.setVisible(bool(abgelehnt))
+                                 .format(", ".join(self.abgelehnt)))
+        self.dat_hinweis.setVisible(bool(self.abgelehnt))
         n = self.dat.liste.count(); self.dat.liste.setVisible(n > 0); self.dat_leer.setVisible(n == 0); self.zaehlen()
 
     def dateien_waehlen(self):
