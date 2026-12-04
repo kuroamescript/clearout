@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# Ist Shelly installiert, öffnet das Startmenü ("Erweiterungen deinstallieren oder verwalten") immer Shelly.
-# appstream://-Adressen gehen deshalb an "Programm entfernen", alles andere startet Shelly wie gewohnt.
-case ${1:-} in
-  appstream:*) exec "$HOME/.local/bin/programm-entfernen" "$@";;
-esac
-exec /usr/bin/shelly-ui "$@"

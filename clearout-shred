@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Click interface for `shred`: asks first, overwrites three times plus zeros, then removes the file.
+# Without arguments a file picker opens (folders: right-click in the file manager).
+set -u
+T=Clearout
+LOC=${LANGUAGE:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}
+msg() { if [ "${LOC:0:2}" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+html() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; printf '%s' "$s"; }
+
+if [ $# -eq 0 ]; then
+  mapfile -t sel < <(kdialog --title "$T" --getopenfilename "$HOME" --multiple --separate-output 2>/dev/null)
+  [ ${#sel[@]} -gt 0 ] || exit 0
+  set -- "${sel[@]}"
+fi
+
+# Never deleted: "/", the top-level system folders (/usr, /home, ...), the home folder and everything that contains it.
+# Everything inside stays allowed. For a link only the link itself goes, so links are not checked.
+geschuetzt() {
+  local p h; [ -L "$1" ] && return 1
+  p=$(realpath -e -- "$1" 2>/dev/null) || return 1; h=$(realpath -e -- "$HOME" 2>/dev/null) || h=$HOME
+  [ "$p" = / ] || [ "$(dirname -- "$p")" = / ] || [ "$p" = "$h" ] || [[ $h == "$p"/* ]]
+}
+gesperrt=""
+for p in "$@"; do
+  geschuetzt "$p" && gesperrt+="• $(html "$p")<br>"
+done
+if [ -n "$gesperrt" ]; then
+  kdialog --title "$T" --icon clearout --error "$(msg \
+    "<p>These are too important for the system or for your home folder, so they are not deleted:</p><p>$gesperrt</p><p>Pick single files or folders inside them instead. Nothing was deleted.</p>" \
+    "<p>Das lösche ich nicht, es ist zu wichtig fürs System oder für dein Home-Verzeichnis:</p><p>$gesperrt</p><p>Wähle stattdessen einzelne Dateien oder Ordner darin. Es wurde nichts gelöscht.</p>")"
+  exit 1
+fi
+
+# Relative names get "./" in front: find would read "-folder", "!" or "(" as part of its expression.
+args=(); for p in "$@"; do case $p in /*|./*) args+=("$p");; *) args+=("./$p");; esac; done; set -- "${args[@]}"
+
+# Files with more names (hard links): shred overwrites the data everywhere but removes only the chosen name.
+mehrfach=0
+for p in "$@"; do mehrfach=$((mehrfach + $(find "$p" -type f -links +1 -printf x 2>/dev/null | wc -c))); done
+warnung=""
+[ "$mehrfach" -gt 0 ] && warnung=$(msg \
+  "<p><b>$mehrfach file(s) have more names (hard links).</b> The data is overwritten everywhere, the other names stay behind as empty files.</p>" \
+  "<p><b>$mehrfach Datei(en) haben weitere Namen (harte Links).</b> Die Daten werden überall überschrieben, die anderen Namen bleiben als leere Dateien zurück.</p>")
+
+# Names for the confirmation dialog (HTML-escaped, at most 8 lines)
+liste=""; i=0
+for p in "$@"; do
+  i=$((i+1)); [ $i -le 8 ] || continue
+  n=$(html "$(basename -- "$p")"); [ -d "$p" ] && n="$n/  $(msg "(folder and its contents)" "(Ordner mit Inhalt)")"
+  liste+="• $n<br>"
+done
+[ $# -gt 8 ] && liste+="$(msg "… and $(($# - 8)) more" "… und $(($# - 8)) weitere")<br>"
+
+kdialog --title "$T" --icon clearout \
+  --continue-label "$(msg "Delete permanently" "Endgültig löschen")" --cancel-label "$(msg Cancel Abbrechen)" \
+  --warningcontinuecancel "$(msg \
+    "<p><b>This is deleted permanently, there is no way back:</b></p><p>$liste</p>$warnung<p><small>Note: on SSDs and with Btrfs there is no guarantee that nothing is left on the disk.</small></p>" \
+    "<p><b>Das hier wird endgültig gelöscht, ohne Weg zurück:</b></p><p>$liste</p>$warnung<p><small>Hinweis: Auf SSDs und bei Btrfs kann nicht garantiert werden, dass keine Reste auf der Platte bleiben.</small></p>")" \
+  || exit 0
+
+kdialog --passivepopup "$(msg "Deleting …" "Wird gelöscht …")" 3 --title "$T" 2>/dev/null &
+
+fehler=0; err=$(mktemp); trap 'rm -f "$err"' EXIT   # collect shred's messages so the dialog names the real cause
+for p in "$@"; do
+  if [ -L "$p" ]; then
+    rm -f -- "$p"
+  elif [ -d "$p" ]; then
+    find "$p" -type f -print0 | xargs -0 -r shred -f -u -z -n 3 -- 2>>"$err" || fehler=1
+    find "$p" \( -type l -o -type d \) -delete 2>/dev/null
+  else
+    shred -f -u -z -n 3 -- "$p" 2>>"$err" || fehler=1
+  fi
+  [ -e "$p" ] || [ -L "$p" ] && fehler=1
+done
+
+if [ $fehler -eq 0 ]; then
+  kdialog --title "$T" --passivepopup "$(msg "Done: $# item(s) deleted permanently." "Fertig: $# Element(e) endgültig gelöscht.")" 5
+else
+  grund=$(html "$(head -n 3 "$err")"); grund=${grund//$'\n'/<br>}
+  kdialog --title "$T" --error "$(msg "<p>Not everything could be deleted:</p>" "<p>Nicht alles konnte gelöscht werden:</p>")<p>${grund:-$(msg "Unknown error (missing permissions or file in use?)." "Unbekannter Fehler (fehlende Rechte oder Datei in Benutzung?).")}</p>"
+  exit 1
+fi

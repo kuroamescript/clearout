@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# With Shelly installed, the start menu entry "Uninstall or Manage Add-Ons" always opens Shelly.
+# appstream:// links therefore go to Clearout, everything else starts Shelly as usual.
+case ${1:-} in
+  appstream:*) exec "$HOME/.local/bin/clearout" "$@";;
+esac
+exec /usr/bin/shelly-ui "$@"

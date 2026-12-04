@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-04
+
+### Changed
+
+- Renamed from Aufräumen to Clearout. The programs are now `clearout`, `clearout-shred`, `clearout-window` and `clearout-shelly`, the Dolphin menus `clearout-shred.desktop` and `clearout-remove.desktop`.
+- The interface is in English, and in German when the system language is German. This covers the window, the dialogs, the Dolphin menus and the launchers.
+- One logo, `icons/clearout.svg`, for the window, launchers, menus and dialogs. It replaces the two PNG icons.
+- New window design: a header with logo, title and a one-line explanation, a search field with a magnifier, a sort menu with a visible arrow, and a tinted background for ticked rows. Icons, checkboxes and the logo grow with the system font size.
+- The window opens with the keyboard focus in the search field, or on "Choose files …" in the Files tab.
+- Start menu copies are marked with `X-Clearout-Menu=true`, and `/etc/pacman.conf` blocks with `# clearout BEGIN`. Blocks written by 0.1.0 are still listed and can be restored.
+
+### Removed
+
+- Pillow is no longer needed. `install.sh` installs the SVG logo as it is.
+
+### Upgrading
+
+- Run `./install.sh`. It removes the files of 0.1.0 and their start menu copies, then installs Clearout. Your own launchers are left alone.
+
 ## [0.1.0] - 2026-12-04
 
 First release.
@@ -24,4 +43,5 @@ First release.
 - The confirmation dialog warns about files with hard links.
 - The root scripts use a fixed path to `/etc/pacman.conf`, accept only `plasma-desktop` and check every file against `pacman -Qlq`.
 
-[0.1.0]: https://github.com/kuroamescript/aufraeumen/releases/tag/v0.1.0
+[0.2.0]: https://github.com/kuroamescript/clearout/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/kuroamescript/clearout/releases/tag/v0.1.0

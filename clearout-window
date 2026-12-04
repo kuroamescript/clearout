@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Auswahlfenster für „Aufräumen“: Programme entfernen und Dateien sicher löschen, in einem Fenster.
-Eingabe: Datei mit Zeilen  Name<TAB>Beschreibung<TAB>Hinweis<TAB>Tag  (Hinweis darf leer sein), die Programm-Liste.
-Ausgabe: die angehakten Tags der gerade offenen Seite, eine pro Zeile (Programme: pkg:/fp:/kern:/restore:, Dateien: datei:/Pfad).
-Beenden mit dem Hauptknopf = Exit 0, Abbrechen/Schließen = Exit 1, Absturz = Exit 2 (mit Meldung auf stderr).
-Aufruf: programm-entfernen-fenster DATEI [--seite dateien] [--bild PNG]   (--bild: Vorschau als Bild speichern, für Tests)
-Violett gibt es nur dort, wo etwas zum Löschen markiert wird: angehakte Kästchen und der Hauptknopf."""
+"""Selection window for Clearout: remove programs and securely delete files, in one window.
+Input: a file with lines  name<TAB>description<TAB>hint<TAB>tag  (hint may be empty), the program list.
+Output: the ticked tags of the open tab, one per line (programs: pkg:/fp:/kern:/restore:, files: datei:/path).
+Main button = exit 0, cancel/close = exit 1, crash = exit 2 (with the message on stderr).
+Usage: clearout-window FILE [--page files] [--image PNG]   (--image: save a preview picture, for tests)
+Violet appears only where something is marked for deletion: the logo, ticked boxes, marked rows and the main button."""
 import glob, os, sys
 import traceback
 
+LOC = next((os.environ[k] for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(k)), "")
+
+def tr(en, de):
+    return de if LOC.startswith("de") else en
+
 def _absturz(*fehler):
-    """Jeder unbehandelte Fehler (auch beim Import) endet mit Code 2. Code 1 bleibt dem Abbrechen vorbehalten."""
+    """Every unhandled error (imports included) ends with code 2. Code 1 is reserved for cancelling."""
     traceback.print_exception(*fehler); os._exit(2)
 sys.excepthook = _absturz
 from PyQt6.QtCore import QFileInfo, QPointF, QRectF, QSize, Qt
@@ -18,61 +23,71 @@ from PyQt6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboB
                              QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                              QStackedLayout, QVBoxLayout, QWidget)
 
-GRUND, FLAECHE, TEXT, GEDAEMPFT = "#0b0d1f", "#0e1026", "#eef0ff", "#a7acd4"
-RAND, TRENNER, AKZENT, FOKUS = "#7a7fc4", "#1c2048", "#6a4bf0", "#b9a8ff"
+# Contrast checked: text 16:1, secondary text 7:1 (also on marked rows), borders and the violet box 3:1, white on violet 5.4:1
+GRUND, FLAECHE, TEXT, GEDAEMPFT = "#13111c", "#1a1726", "#f2f0fa", "#b0abc8"
+RAND, TRENNER, AKZENT, FOKUS = "#6f6994", "#2a2638", "#6a4bf0", "#c9bcff"
+HOVER, MARKIERT, AUS_GRUND, AUS_TEXT = "#221f33", "#1e1939", "#241f3d", "#a39dc4"
 
-BASIS = 10.0   # Punktgröße der Systemschrift, wird in main() gesetzt
+BASIS = 10.0   # point size of the system font, set in main()
 
 def P(px):
-    """Pixel-Entwurfsmaß in Punkt umrechnen, skaliert mit der Systemschrift (Plasma-Einstellung, Barrierefreiheit)."""
+    """Convert a design size in pixels to points, scaled with the system font (Plasma setting, accessibility)."""
     return f"{px * 0.75 * BASIS / 10:.1f}pt"
+
+def S(px):
+    """Icon and box sizes in pixels, scaled with the system font like P()."""
+    return round(px * BASIS / 10)
 
 def stil():
     return f"""
 QDialog {{ background: {GRUND}; }}
 QWidget {{ color: {TEXT}; font-size: {P(14)}; }}
+#linie {{ background: {TRENNER}; border: 0; }}
 #fuss {{ border-top: 1px solid {TRENNER}; }}
-#titel {{ font-size: {P(26)}; font-weight: 700; }}
-#unter {{ color: {GEDAEMPFT}; font-size: {P(15)}; }}
+#titel {{ font-size: {P(28)}; font-weight: 600; }}
+#unter {{ color: {GEDAEMPFT}; font-size: {P(16)}; }}
 #hinweis {{ color: {GEDAEMPFT}; font-size: {P(13)}; }}
-QLineEdit, QComboBox {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 8px; padding: 9px 12px; font-size: {P(15)}; }}
-QLineEdit:focus, QComboBox:focus {{ border: 2px solid {FOKUS}; padding: 8px 11px; }}
-QComboBox {{ min-width: 190px; }}
-QComboBox::drop-down {{ border: 0; width: 28px; }}
-QComboBox QAbstractItemView {{ background: {FLAECHE}; border: 1px solid {RAND}; selection-background-color: #1b1f4a; outline: 0; }}
-QListWidget {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 8px; outline: 0; }}
-QListWidget::item:hover {{ background: #141838; }}
+QLineEdit, QComboBox {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 8px; padding: 10px 12px; font-size: {P(15)}; }}
+QLineEdit:focus {{ border: 2px solid {FOKUS}; padding: 9px 11px; }}
+QComboBox {{ min-width: {S(200)}px; padding-right: {S(38)}px; }}
+QComboBox:focus {{ border: 2px solid {FOKUS}; padding: 9px {S(38) - 1}px 9px 11px; }}
+QComboBox:hover, QLineEdit:hover {{ background: {HOVER}; }}
+QComboBox::drop-down {{ border: 0; width: 0; }}
+QComboBox QAbstractItemView {{ background: {FLAECHE}; border: 1px solid {RAND}; selection-background-color: {HOVER}; outline: 0; padding: 4px; }}
+QListWidget {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 10px; outline: 0; padding: 4px; }}
+QListWidget::item:hover {{ background: {HOVER}; }}
 #zeile {{ border: 2px solid transparent; border-bottom: 1px solid {TRENNER}; }}
-#zeile[aktuell="true"] {{ border: 2px solid {FOKUS}; background: #141838; }}
-#name {{ font-weight: 700; font-size: {P(15)}; }}
+#zeile[an="true"] {{ background: {MARKIERT}; }}
+#zeile[aktuell="true"] {{ border: 2px solid {FOKUS}; border-radius: 6px; }}
+#name {{ font-weight: 600; font-size: {P(15)}; }}
 #beschr {{ color: {GEDAEMPFT}; font-size: {P(13)}; }}
 #etikett {{ border: 1px solid {RAND}; border-radius: 5px; padding: 2px 9px; font-size: {P(12)}; color: {TEXT}; }}
 #leer {{ color: {GEDAEMPFT}; font-size: {P(15)}; }}
-#ablage {{ color: {GEDAEMPFT}; font-size: {P(15)}; border: 2px dashed {RAND}; border-radius: 8px; }}
+#ablage {{ color: {GEDAEMPFT}; font-size: {P(15)}; border: 2px dashed {RAND}; border-radius: 10px; }}
 #zaehler {{ font-size: {P(15)}; }}
-QPushButton {{ background: #151937; border: 1px solid {RAND}; border-radius: 8px; padding: 10px 22px; font-size: {P(15)}; }}
-QPushButton:hover {{ background: #1d2250; }}
-QPushButton:pressed {{ background: #262b66; }}
+QPushButton {{ background: {FLAECHE}; border: 1px solid {RAND}; border-radius: 8px; padding: 10px 22px; font-size: {P(15)}; }}
+QPushButton:hover {{ background: {HOVER}; }}
+QPushButton:pressed {{ background: #2a2546; }}
 QPushButton:focus {{ border: 2px solid {FOKUS}; padding: 9px 21px; }}
-QPushButton#reiter {{ background: transparent; border: 1px solid #2a2f63; padding: 8px 20px; color: {GEDAEMPFT}; }}
-QPushButton#reiter:hover {{ background: #141838; color: {TEXT}; }}
-QPushButton#reiter:checked {{ background: #1f2352; border: 1px solid {RAND}; color: {TEXT}; }}
-QPushButton#reiter:focus {{ border: 2px solid {FOKUS}; padding: 7px 19px; }}
-QPushButton#ok {{ background: {AKZENT}; border: 1px solid {AKZENT}; font-weight: 700; }}
-QPushButton#ok:hover {{ background: #5b3de0; }}
+QPushButton#reiter {{ background: transparent; border: 1px solid transparent; padding: 7px 18px; color: {GEDAEMPFT}; }}
+QPushButton#reiter:hover {{ background: {HOVER}; color: {TEXT}; }}
+QPushButton#reiter:checked {{ background: #2a2546; border: 1px solid {RAND}; color: {TEXT}; }}
+QPushButton#reiter:focus {{ border: 2px solid {FOKUS}; padding: 6px 17px; }}
+QPushButton#ok {{ background: {AKZENT}; border: 1px solid {AKZENT}; color: #ffffff; font-weight: 600; }}
+QPushButton#ok:hover {{ background: #5a3ce0; border-color: #5a3ce0; }}
 QPushButton#ok:pressed {{ background: #4a2cc8; }}
-QPushButton#ok:focus {{ border: 2px solid {FOKUS}; }}
-QPushButton#ok:disabled {{ background: #151937; border: 1px solid #2a2f63; color: #8f95d8; font-weight: 400; }}
+QPushButton#ok:focus {{ border: 2px solid {FOKUS}; padding: 9px 21px; }}
+QPushButton#ok:disabled {{ background: {AUS_GRUND}; border: 1px solid #3a3460; color: {AUS_TEXT}; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px 2px; }}
-QScrollBar::handle:vertical {{ background: #3a3f85; border-radius: 4px; min-height: 40px; }}
-QScrollBar::handle:vertical:hover {{ background: {RAND}; }}
+QScrollBar::handle:vertical {{ background: {RAND}; border-radius: 4px; min-height: 40px; }}
+QScrollBar::handle:vertical:hover {{ background: #8c86b0; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
 """
 
 SYMBOLE = {}
 
 def symbol_index():
-    """Programm-Symbole nachschlagen: Startdatei-Name und Programmname -> Icon=-Eintrag."""
+    """Look up program icons: launcher file name and program name -> Icon= value."""
     if SYMBOLE: return SYMBOLE
     h = os.path.expanduser("~")
     ordner = ["/usr/share/applications", f"{h}/.local/share/applications",
@@ -104,15 +119,15 @@ def symbolname(tag):
     return ix["prog"].get(rest) or ix["stamm"].get(rest) or ix["stamm"].get("org.kde." + rest) or rest
 
 def kachel(name, g):
-    """Neutrale Kachel mit Anfangsbuchstaben: ehrlicher Ersatz, wenn es kein Symbol gibt."""
+    """Neutral tile with the first letter, used when there is no icon."""
     p = QPixmap(g * 2, g * 2); p.fill(Qt.GlobalColor.transparent); p.setDevicePixelRatio(2)
     m = QPainter(p); m.setRenderHint(QPainter.RenderHint.Antialiasing)
-    m.setBrush(QColor("#1b1f4a")); m.setPen(Qt.PenStyle.NoPen); m.drawRoundedRect(QRectF(0, 0, g, g), 8, 8)
+    m.setBrush(QColor("#2a2546")); m.setPen(Qt.PenStyle.NoPen); m.drawRoundedRect(QRectF(0, 0, g, g), 8, 8)
     f = m.font(); f.setBold(True); f.setPixelSize(int(g * .5)); m.setFont(f); m.setPen(QColor(FOKUS))
     m.drawText(QRectF(0, 0, g, g), Qt.AlignmentFlag.AlignCenter, (name[:1] or "?").upper()); m.end()
     return p
 
-def programm_symbol(tag, name, g=36):
+def programm_symbol(tag, name, g=40):
     n = symbolname(tag)
     icon = QIcon(n) if n and os.path.isabs(n) else QIcon.fromTheme(n) if n else QIcon()
     if not icon.isNull():
@@ -120,31 +135,38 @@ def programm_symbol(tag, name, g=36):
         if not p.isNull(): return p
     return kachel(name, g)
 
-def datei_symbol(pfad, name, g=36):
+def datei_symbol(pfad, name, g=40):
     icon = QFileIconProvider().icon(QFileInfo(pfad))
     p = icon.pixmap(QSize(g, g)) if not icon.isNull() else QPixmap()
     return p if not p.isNull() else kachel(name, g)
 
 def kurz(pfad):
-    """Home-Ordner als ~ abkürzen, aber nur am Pfadanfang und nur an einer Ordnergrenze (nicht /home/name-backup)."""
+    """Shorten the home folder to ~, but only at the start of the path and at a folder boundary (not /home/name-backup)."""
     h = os.path.expanduser("~").rstrip("/")
     if pfad == h: return "~"
     return "~" + pfad[len(h):] if h and pfad.startswith(h + "/") else pfad
 
 def geschuetzt(pfad):
-    """Gleiche Regel wie in sicher-loeschen: nie "/", ein Systemordner direkt unter "/", das Home-Verzeichnis oder dessen Eltern.
-    Bei einem Link fällt nur der Link weg, den prüfen wir nicht."""
+    """Same rule as in clearout-shred: never "/", a system folder directly below "/", the home folder or its parents.
+    For a link only the link itself goes, so links are not checked."""
     if os.path.islink(pfad): return False
     p = os.path.realpath(pfad); h = os.path.realpath(os.path.expanduser("~"))
     return p == "/" or os.path.dirname(p) == "/" or p == h or h.startswith(p.rstrip("/") + "/")
 
-def eigenes_symbol(name, groesse):
-    pfad = os.path.expanduser(f"~/.local/share/icons/hicolor/256x256/apps/{name}.png")
-    return QPixmap(pfad).scaled(groesse, groesse, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation) \
-        if os.path.exists(pfad) else QIcon.fromTheme(name).pixmap(groesse, groesse)
+def logo():
+    """The one logo: the installed SVG, the copy next to this script, or the icon theme."""
+    for pfad in (os.path.expanduser("~/.local/share/icons/hicolor/scalable/apps/clearout.svg"),
+                 os.path.join(os.path.dirname(os.path.realpath(__file__)), "icons", "clearout.svg")):
+        if os.path.exists(pfad): return QIcon(pfad)
+    return QIcon.fromTheme("clearout")
 
-def gezeichnet(art, farbe, g=20):
-    """Lupe, Kreuz und Mülleimer selbst zeichnen, damit sie ohne Symbolthema immer da sind."""
+def gezeichnet(art, farbe, g=20, aus=None):
+    """Draw the small glyphs ourselves so they exist without an icon theme; aus = colour when disabled."""
+    icon = QIcon(glyphe(art, farbe, g))
+    if aus: icon.addPixmap(glyphe(art, aus, g), QIcon.Mode.Disabled)
+    return icon
+
+def glyphe(art, farbe, g):
     u = g * 2; bild = QPixmap(u, u); bild.fill(Qt.GlobalColor.transparent)
     m = QPainter(bild); m.setRenderHint(QPainter.RenderHint.Antialiasing)
     m.setPen(QPen(QColor(farbe), g * 0.14, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
@@ -155,19 +177,43 @@ def gezeichnet(art, farbe, g=20):
         m.drawLine(QPointF(u * .4, u * .17), QPointF(u * .6, u * .17)); m.drawLine(QPointF(u * .6, u * .17), QPointF(u * .6, u * .26))
         m.drawPolyline([QPointF(u * .27, u * .26), QPointF(u * .3, u * .84), QPointF(u * .7, u * .84), QPointF(u * .73, u * .26)])
         m.drawLine(QPointF(u * .42, u * .4), QPointF(u * .43, u * .7)); m.drawLine(QPointF(u * .58, u * .4), QPointF(u * .57, u * .7))
+    elif art == "sortieren":  # down arrow left, up arrow right: this field changes the order
+        m.drawLine(QPointF(u * .32, u * .2), QPointF(u * .32, u * .8)); m.drawPolyline([QPointF(u * .18, u * .64), QPointF(u * .32, u * .8), QPointF(u * .46, u * .64)])
+        m.drawLine(QPointF(u * .68, u * .8), QPointF(u * .68, u * .2)); m.drawPolyline([QPointF(u * .54, u * .36), QPointF(u * .68, u * .2), QPointF(u * .82, u * .36)])
     else:
         m.drawLine(QPointF(u * .26, u * .26), QPointF(u * .74, u * .74)); m.drawLine(QPointF(u * .74, u * .26), QPointF(u * .26, u * .74))
     m.end(); bild.setDevicePixelRatio(2)
-    return QIcon(bild)
+    return bild
+
+class Suchfeld(QLineEdit):
+    """Search field with a magnifier that grows with the font (line edit actions stay at the style's small size)."""
+    def __init__(self):
+        super().__init__(); self.setTextMargins(S(28), 0, 0, 0)
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        m = QPainter(self); g = S(18); m.drawPixmap(12, (self.height() - g) // 2, glyphe("lupe", GEDAEMPFT, g))
+
+class Sortierung(QComboBox):
+    """Dropdown with a drawn chevron, so it reads as a dropdown."""
+    def minimumSizeHint(self): return self.sizeHint()   # never squeeze the text under the chevron
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        m = QPainter(self); m.setRenderHint(QPainter.RenderHint.Antialiasing)
+        k = BASIS / 10; x, y = self.width() - 22 * k, self.height() / 2
+        m.setPen(QPen(QColor(GEDAEMPFT), 2 * k, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        m.drawPolyline([QPointF(x - 5 * k, y - 2.5 * k), QPointF(x, y + 2.5 * k), QPointF(x + 5 * k, y - 2.5 * k)])
+
+def zeilenhoehe():
+    return max(S(60), 2 * QFontMetrics(QApplication.font()).height() + 22)
 
 class Kaestchen(QCheckBox):
-    """Ankreuzfeld mit sichtbarem Haken. Bedient wird die ganze Zeile, nicht das Kästchen allein."""
+    """Checkbox with a visible tick. The whole row is clickable, not just the box."""
     def __init__(self):
         super().__init__()
-        self.setFixedSize(22, 22); self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setFixedSize(S(22), S(22)); self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     def paintEvent(self, _):
-        m = QPainter(self); m.setRenderHint(QPainter.RenderHint.Antialiasing)
+        m = QPainter(self); m.setRenderHint(QPainter.RenderHint.Antialiasing); m.scale(self.width() / 22, self.width() / 22)
         an = self.isChecked(); r = QRectF(1.5, 1.5, 19, 19)
         m.setBrush(QColor(AKZENT if an else GRUND)); m.setPen(QPen(QColor(AKZENT if an else RAND), 2))
         m.drawRoundedRect(r, 5, 5)
@@ -176,7 +222,7 @@ class Kaestchen(QCheckBox):
             m.drawPolyline([QPointF(6, 11.5), QPointF(9.5, 15), QPointF(16, 7.5)])
 
 class Gekuerzt(QLabel):
-    """Einzeiliger Text, der hinten mit … endet statt die Zeile zu sprengen; der volle Text steht im Tooltip."""
+    """Single-line text that ends in … instead of overflowing the row; the full text is in the tooltip."""
     def __init__(self, text, name):
         super().__init__(); self.voll = text; self.setObjectName(name); self.setToolTip(text)
         self.setMinimumWidth(40); self.setSizePolicy(self.sizePolicy().horizontalPolicy().Ignored, self.sizePolicy().verticalPolicy())
@@ -187,7 +233,7 @@ class Gekuerzt(QLabel):
     def sizeHint(self): return QSize(40, QFontMetrics(self.font()).height() + 2)
 
 class Liste(QListWidget):
-    """Pfeiltasten wählen die Zeile, Leertaste hakt sie an oder ab."""
+    """Arrow keys move between rows, space ticks or unticks."""
     def __init__(self, umschalten, fokus):
         super().__init__(); self.umschalten, self.fokus = umschalten, fokus
     def keyPressEvent(self, e):
@@ -202,11 +248,12 @@ class Liste(QListWidget):
         super().focusOutEvent(e); self.fokus()
 
 class Auswahl:
-    """Eine Liste mit Haken-Zeilen (Programme oder Dateien) samt ihrem Zustand."""
+    """A list of rows with checkboxes (programs or files) and their state."""
     def __init__(self, nachher):
         self.nachher = nachher; self.angehakt = set(); self.zeilen = {}
         self.liste = Liste(self.umschalten, self.markieren)
         self.liste.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.liste.setMinimumHeight(2 * zeilenhoehe() + 12)   # always at least two rows visible
         self.liste.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.liste.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.liste.itemClicked.connect(self.umschalten); self.liste.currentItemChanged.connect(lambda *_: self.markieren())
@@ -216,24 +263,26 @@ class Auswahl:
     def zeile(self, name, beschr, hinweis, tag, pixmap, suchtext):
         eintrag = QListWidgetItem(self.liste); eintrag.setData(Qt.ItemDataRole.UserRole, tag)
         eintrag.setData(Qt.ItemDataRole.UserRole + 1, suchtext)
-        zeile = QFrame(objectName="zeile"); h = QHBoxLayout(zeile); h.setContentsMargins(14, 0, 14, 0); h.setSpacing(14)
+        zeile = QFrame(objectName="zeile"); h = QHBoxLayout(zeile); h.setContentsMargins(14, 0, 14, 0); h.setSpacing(16)
+        zeile.setProperty("an", tag in self.angehakt)
         box = Kaestchen(); box.setChecked(tag in self.angehakt); box.setAccessibleName(name); h.addWidget(box)
-        sym = QLabel(); sym.setPixmap(pixmap); sym.setFixedSize(36, 36); h.addWidget(sym)
+        sym = QLabel(); sym.setPixmap(pixmap); sym.setFixedSize(S(40), S(40)); h.addWidget(sym)
         t = QVBoxLayout(); t.setSpacing(2); t.setContentsMargins(0, 0, 0, 0); t.addStretch(1)
         t.addWidget(Gekuerzt(name, "name"))
         if beschr: t.addWidget(Gekuerzt(beschr, "beschr"))
         t.addStretch(1); h.addLayout(t, 1)
         if hinweis: h.addWidget(QLabel(hinweis, objectName="etikett"), 0, Qt.AlignmentFlag.AlignVCenter)
-        eintrag.setSizeHint(QSize(0, max(56, 2 * QFontMetrics(QApplication.font()).height() + 18))); self.liste.setItemWidget(eintrag, zeile); self.zeilen[tag] = (zeile, box)
+        eintrag.setSizeHint(QSize(0, zeilenhoehe())); self.liste.setItemWidget(eintrag, zeile); self.zeilen[tag] = (zeile, box)
 
     def umschalten(self, eintrag):
-        tag = eintrag.data(Qt.ItemDataRole.UserRole); box = self.zeilen[tag][1]
+        tag = eintrag.data(Qt.ItemDataRole.UserRole); zeile, box = self.zeilen[tag]
         box.setChecked(not box.isChecked())
         (self.angehakt.add if box.isChecked() else self.angehakt.discard)(tag)
+        zeile.setProperty("an", box.isChecked()); zeile.style().unpolish(zeile); zeile.style().polish(zeile)
         self.nachher()
 
     def markieren(self):
-        """Fokusring um die aktuelle Zeile, solange die Liste die Tastatur hat."""
+        """Focus ring around the current row while the list has the keyboard."""
         aktuell = self.liste.currentItem(); tag = aktuell.data(Qt.ItemDataRole.UserRole) if aktuell else None
         for t, (zeile, _) in self.zeilen.items():
             zeile.setProperty("aktuell", bool(t == tag and self.liste.hasFocus()))
@@ -245,82 +294,90 @@ class Auswahl:
 class Fenster(QDialog):
     def __init__(self, zeilen, seite=0):
         super().__init__()
-        self.setWindowTitle("Aufräumen")
-        self.setWindowIcon(QIcon(eigenes_symbol("programm-entfernen", 128)))
-        self.resize(1100, 800); self.setMinimumSize(640, 480); self.setStyleSheet(stil()); self.setAcceptDrops(True)
+        self.setWindowTitle("Clearout")
+        self.setWindowIcon(logo())
+        # No fixed minimum: the layout sets it, so large system fonts never get clipped
+        k = max(1.0, BASIS / 10); frei = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(int(1100 * k), frei.width()), min(int(800 * k), frei.height())); self.setStyleSheet(stil()); self.setAcceptDrops(True)
         self.daten = list(zeilen)
         self.prog, self.dat = Auswahl(self.zaehlen), Auswahl(self.zaehlen)
         wurzel = QVBoxLayout(self); wurzel.setContentsMargins(0, 0, 0, 0); wurzel.setSpacing(0)
 
-        kopf = QHBoxLayout(); kopf.setContentsMargins(34, 26, 34, 8); kopf.setSpacing(18)
-        self.bild = QLabel(); kopf.addWidget(self.bild, 0, Qt.AlignmentFlag.AlignTop)
+        kopf = QHBoxLayout(); kopf.setContentsMargins(32, 24, 32, 20); kopf.setSpacing(20)
+        self.bild = QLabel(); self.bild.setPixmap(logo().pixmap(QSize(S(64), S(64)))); kopf.addWidget(self.bild, 0, Qt.AlignmentFlag.AlignTop)
         text = QVBoxLayout(); text.setSpacing(3)
-        self.titel = QLabel("", objectName="titel"); self.unter = QLabel("", objectName="unter"); self.unter.setWordWrap(True)
+        self.titel = QLabel("", objectName="titel"); self.unter = QLabel("", objectName="unter")
+        self.titel.setWordWrap(True); self.unter.setWordWrap(True)
         text.addWidget(self.titel); text.addWidget(self.unter)
-        self.hinweis = QLabel("„Teil des Desktops“ heißt: Es verschwinden nur die Dateien dieses einen Bausteins, der Rest deines Desktops bleibt.",
+        self.hinweis = QLabel(tr("“Part of the desktop” means that only the files of this one component are removed. The rest of your desktop stays.",
+                                 "„Teil des Desktops“ heißt: Es verschwinden nur die Dateien dieses einen Bausteins, der Rest deines Desktops bleibt."),
                               objectName="hinweis")
         self.hinweis.setWordWrap(True)
-        self.hat_baustein = any(h == "Teil des Desktops" for _, _, h, _ in self.daten); text.addWidget(self.hinweis)
+        self.hat_baustein = any(tag.startswith("kern:") for *_, tag in self.daten); text.addWidget(self.hinweis)
         kopf.addLayout(text, 1); wurzel.addLayout(kopf)
+        linie = QFrame(objectName="linie"); linie.setFixedHeight(1); wurzel.addWidget(linie)
 
-        reiter = QHBoxLayout(); reiter.setContentsMargins(28, 10, 28, 0); reiter.setSpacing(8)
-        self.r_prog = QPushButton("Programme", objectName="reiter"); self.r_dat = QPushButton("Dateien", objectName="reiter")
+        reiter = QHBoxLayout(); reiter.setContentsMargins(28, 16, 28, 0); reiter.setSpacing(8)
+        self.r_prog = QPushButton(tr("Programs", "Programme"), objectName="reiter"); self.r_dat = QPushButton(tr("Files", "Dateien"), objectName="reiter")
         for i, r in enumerate((self.r_prog, self.r_dat)):
             r.setCheckable(True); r.setAutoExclusive(True); r.setAutoDefault(False); r.setCursor(Qt.CursorShape.PointingHandCursor)
             r.clicked.connect(lambda _, i=i: self.seite(i)); reiter.addWidget(r)
         reiter.addStretch(1); wurzel.addLayout(reiter)
 
         self.stapel = QStackedLayout()
-        # Seite 1: Programme
+        # Tab 1: programs
         s1 = QWidget(); v1 = QVBoxLayout(s1); v1.setContentsMargins(28, 12, 28, 16); v1.setSpacing(12)
         oben = QHBoxLayout(); oben.setSpacing(12)
-        self.suche = QLineEdit(); self.suche.setPlaceholderText("Programme durchsuchen …"); self.suche.setClearButtonEnabled(True)
-        self.suche.setAccessibleName("Programme durchsuchen")
-        self.suche.addAction(gezeichnet("lupe", GEDAEMPFT, 22), QLineEdit.ActionPosition.LeadingPosition)
+        self.suche = Suchfeld(); self.suche.setPlaceholderText(tr("Search programs …", "Programme durchsuchen …")); self.suche.setClearButtonEnabled(True)
+        self.suche.setAccessibleName(tr("Search programs", "Programme durchsuchen"))
         self.suche.textChanged.connect(self.filtern); oben.addWidget(self.suche, 1)
-        self.sort = QComboBox(); self.sort.addItems(["Name (A – Z)", "Name (Z – A)"]); self.sort.setAccessibleName("Sortierung")
+        self.sort = Sortierung(); self.sort.setIconSize(QSize(S(18), S(18))); self.sort.setAccessibleName(tr("Sort order", "Sortierung"))
+        for text in ("Name (A – Z)", "Name (Z – A)"): self.sort.addItem(gezeichnet("sortieren", GEDAEMPFT, S(18)), text)
         self.sort.setCursor(Qt.CursorShape.PointingHandCursor); self.sort.currentIndexChanged.connect(self.bauen); oben.addWidget(self.sort)
         v1.addLayout(oben); v1.addWidget(self.prog.liste, 1)
         self.leer = QLabel("", objectName="leer"); self.leer.setAlignment(Qt.AlignmentFlag.AlignCenter); self.leer.setWordWrap(True)
         v1.addWidget(self.leer, 1)
-        # Seite 2: Dateien
+        # Tab 2: files
         s2 = QWidget(); v2 = QVBoxLayout(s2); v2.setContentsMargins(28, 12, 28, 16); v2.setSpacing(12)
         knoepfe = QHBoxLayout(); knoepfe.setSpacing(12)
-        self.k_datei = QPushButton("Dateien wählen …"); self.k_ordner = QPushButton("Ordner wählen …")
+        self.k_datei = QPushButton(tr("Choose files …", "Dateien wählen …")); self.k_ordner = QPushButton(tr("Choose a folder …", "Ordner wählen …"))
         for k in (self.k_datei, self.k_ordner): k.setCursor(Qt.CursorShape.PointingHandCursor); k.setAutoDefault(False); knoepfe.addWidget(k)
         self.k_datei.clicked.connect(self.dateien_waehlen); self.k_ordner.clicked.connect(self.ordner_waehlen)
         knoepfe.addStretch(1); v2.addLayout(knoepfe)
         self.dat_hinweis = QLabel("", objectName="hinweis"); self.dat_hinweis.setWordWrap(True); self.dat_hinweis.setVisible(False)
         v2.addWidget(self.dat_hinweis); v2.addWidget(self.dat.liste, 1)
-        self.dat_leer = QLabel("Noch nichts ausgewählt.\nZiehe Dateien oder Ordner in dieses Fenster oder nutze die Knöpfe oben.", objectName="ablage")
+        self.dat_leer = QLabel(tr("Nothing selected yet.\nDrag files or folders into this window or use the buttons above.",
+                                   "Noch nichts ausgewählt.\nZiehe Dateien oder Ordner in dieses Fenster oder nutze die Knöpfe oben."), objectName="ablage")
         self.dat_leer.setAlignment(Qt.AlignmentFlag.AlignCenter); self.dat_leer.setWordWrap(True); v2.addWidget(self.dat_leer, 1)
         for s in (s1, s2): self.stapel.addWidget(s)
         wurzel.addLayout(self.stapel, 1)
 
         fuss = QFrame(objectName="fuss"); f = QHBoxLayout(fuss); f.setContentsMargins(34, 14, 28, 16); f.setSpacing(12)
         self.zaehler = QLabel("", objectName="zaehler"); f.addWidget(self.zaehler, 1)
-        nein = QPushButton("Abbrechen"); nein.setIcon(gezeichnet("kreuz", TEXT, 18)); nein.setAutoDefault(False)
+        nein = QPushButton(tr("Cancel", "Abbrechen")); nein.setIcon(gezeichnet("kreuz", TEXT, S(16))); nein.setIconSize(QSize(S(16), S(16))); nein.setAutoDefault(False)
         nein.setCursor(Qt.CursorShape.PointingHandCursor); nein.clicked.connect(self.reject)
-        self.ok = QPushButton("Entfernen", objectName="ok"); self.ok.setIcon(gezeichnet("muell", "#ffffff", 18)); self.ok.setDefault(True)
+        self.ok = QPushButton(tr("Remove", "Entfernen"), objectName="ok"); self.ok.setIcon(gezeichnet("muell", "#ffffff", S(16), AUS_TEXT)); self.ok.setIconSize(QSize(S(16), S(16))); self.ok.setDefault(True)
         self.ok.setCursor(Qt.CursorShape.PointingHandCursor); self.ok.clicked.connect(self.accept)
         f.addWidget(nein); f.addWidget(self.ok); wurzel.addWidget(fuss)
         self.bauen(); self.dateien_hinzu([]); self.seite(seite)
+        (self.suche, self.k_datei)[seite].setFocus()   # start where the page's work begins, not on a tab
 
     def seite(self, i):
         self.i = i; self.stapel.setCurrentIndex(i); (self.r_prog, self.r_dat)[i].setChecked(True)
         if i == 0:
-            self.bild.setPixmap(eigenes_symbol("programm-entfernen", 60)); self.titel.setText("Programm entfernen")
-            self.unter.setText("Wähle die Programme aus, die du von deinem System entfernen willst.")
+            self.titel.setText(tr("Remove programs", "Programm entfernen"))
+            self.unter.setText(tr("Choose the programs you want to remove from your system.", "Wähle die Programme aus, die du von deinem System entfernen willst."))
         else:
-            self.bild.setPixmap(eigenes_symbol("sicher-loeschen", 60)); self.titel.setText("Sicher löschen")
-            self.unter.setText("Ziehe Dateien oder Ordner hierher. Gelöscht wird endgültig, ohne Papierkorb.")
+            self.titel.setText(tr("Delete securely", "Sicher löschen"))
+            self.unter.setText(tr("Drag files or folders here. They are deleted permanently, without the trash.",
+                                  "Ziehe Dateien oder Ordner hierher. Gelöscht wird endgültig, ohne Papierkorb."))
         self.hinweis.setVisible(i == 0 and self.hat_baustein); self.zaehlen()
 
     def bauen(self, *_):
-        """Programm-Liste in der gewählten Reihenfolge neu aufbauen; Haken bleiben erhalten."""
+        """Rebuild the program list in the chosen order; ticks are kept."""
         self.prog.leeren()
         for name, beschr, hinweis, tag in sorted(self.daten, key=lambda z: z[0].lower(), reverse=self.sort.currentIndex() == 1):
-            self.prog.zeile(name, beschr, hinweis, tag, programm_symbol(tag, name), f"{name} {beschr} {tag}".lower())
+            self.prog.zeile(name, beschr, hinweis, tag, programm_symbol(tag, name, S(40)), f"{name} {beschr} {tag}".lower())
         self.filtern(self.suche.text())
 
     def filtern(self, s):
@@ -329,8 +386,10 @@ class Fenster(QDialog):
             e = self.prog.liste.item(i); weg = bool(s) and s not in e.data(Qt.ItemDataRole.UserRole + 1)
             e.setHidden(weg); sichtbar += not weg
         self.prog.liste.setVisible(sichtbar > 0); self.leer.setVisible(sichtbar == 0)
-        self.leer.setText("Keine Programme gefunden, die sich entfernen lassen." if not self.daten else
-                          f"Nichts gefunden für „{self.suche.text().strip()}“.\nPrüfe die Schreibweise oder lösche das Suchwort.")
+        wort = self.suche.text().strip()
+        self.leer.setText(tr("No programs found that can be removed.", "Keine Programme gefunden, die sich entfernen lassen.") if not self.daten else
+                          tr(f"Nothing found for “{wort}”.\nCheck the spelling or clear the search.",
+                             f"Nichts gefunden für „{wort}“.\nPrüfe die Schreibweise oder lösche das Suchwort."))
         self.zaehlen()
 
     def dateien_hinzu(self, pfade):
@@ -338,22 +397,23 @@ class Fenster(QDialog):
         for p in pfade:
             p = os.path.abspath(p); tag = "datei:" + p
             if geschuetzt(p): abgelehnt.append(kurz(p)); continue
-            # Namen mit Zeilenumbruch oder Tab passen nicht ins Zeilenformat der Ausgabe und werden übersprungen
+            # Names with a line break or tab don't fit the line-based output and are skipped
             if tag in self.dat.zeilen or not os.path.lexists(p) or "\n" in p or "\t" in p: continue
             self.dat.angehakt.add(tag); name = os.path.basename(p) or p
-            self.dat.zeile(name, kurz(os.path.dirname(p)), "Ordner" if os.path.isdir(p) and not os.path.islink(p) else "",
-                           tag, datei_symbol(p, name), p.lower())
-        self.dat_hinweis.setText("Nicht hinzugefügt, weil zu wichtig fürs System oder für dein Home-Verzeichnis: " + ", ".join(abgelehnt)
-                                 + ". Wähle stattdessen einzelne Dateien oder Ordner darin.")
+            self.dat.zeile(name, kurz(os.path.dirname(p)), tr("Folder", "Ordner") if os.path.isdir(p) and not os.path.islink(p) else "",
+                           tag, datei_symbol(p, name, S(40)), p.lower())
+        self.dat_hinweis.setText(tr("Not added because they are too important for the system or for your home folder: {}. Pick single files or folders inside them instead.",
+                                    "Nicht hinzugefügt, weil zu wichtig fürs System oder für dein Home-Verzeichnis: {}. Wähle stattdessen einzelne Dateien oder Ordner darin.")
+                                 .format(", ".join(abgelehnt)))
         self.dat_hinweis.setVisible(bool(abgelehnt))
         n = self.dat.liste.count(); self.dat.liste.setVisible(n > 0); self.dat_leer.setVisible(n == 0); self.zaehlen()
 
     def dateien_waehlen(self):
-        pfade, _ = QFileDialog.getOpenFileNames(self, "Dateien zum sicheren Löschen wählen", os.path.expanduser("~"))
+        pfade, _ = QFileDialog.getOpenFileNames(self, tr("Choose files to delete securely", "Dateien zum sicheren Löschen wählen"), os.path.expanduser("~"))
         self.dateien_hinzu(pfade)
 
     def ordner_waehlen(self):
-        p = QFileDialog.getExistingDirectory(self, "Ordner zum sicheren Löschen wählen", os.path.expanduser("~"))
+        p = QFileDialog.getExistingDirectory(self, tr("Choose a folder to delete securely", "Ordner zum sicheren Löschen wählen"), os.path.expanduser("~"))
         if p: self.dateien_hinzu([p])
 
     def dragEnterEvent(self, e):
@@ -365,12 +425,13 @@ class Fenster(QDialog):
     def zaehlen(self, *_):
         if getattr(self, "i", 0) == 0:
             n = len(self.prog.angehakt)
-            self.zaehler.setText(f"{n} Programm{'' if n == 1 else 'e'} ausgewählt")
+            self.zaehler.setText(tr(f"{n} program{'' if n == 1 else 's'} selected", f"{n} Programm{'' if n == 1 else 'e'} ausgewählt"))
             nur_zurueck = n > 0 and all(t.startswith("restore:") for t in self.prog.angehakt)
-            self.ok.setText("Wiederherstellen" if nur_zurueck else "Entfernen")
+            self.ok.setText(tr("Restore", "Wiederherstellen") if nur_zurueck else tr("Remove", "Entfernen"))
         else:
             n = len(self.dat.angehakt)
-            self.zaehler.setText(f"{n} {'Eintrag' if n == 1 else 'Einträge'} ausgewählt"); self.ok.setText("Sicher löschen")
+            self.zaehler.setText(tr(f"{n} item{'' if n == 1 else 's'} selected", f"{n} {'Eintrag' if n == 1 else 'Einträge'} ausgewählt"))
+            self.ok.setText(tr("Delete securely", "Sicher löschen"))
         self.ok.setEnabled(n > 0)
 
     def gewaehlt(self):
@@ -379,8 +440,8 @@ class Fenster(QDialog):
 
 def main():
     args = sys.argv[1:]
-    bild = args[args.index("--bild") + 1] if "--bild" in args else None
-    seite = 1 if "--seite" in args and args[args.index("--seite") + 1] == "dateien" else 0
+    bild = args[args.index("--image") + 1] if "--image" in args else None
+    seite = 1 if "--page" in args and args[args.index("--page") + 1] == "files" else 0
     zeilen = []
     for l in open(args[0], encoding="utf-8").read().splitlines():
         teile = l.split("\t")
