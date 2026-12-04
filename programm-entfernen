@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# Programme sauber entfernen: Paket (pacman, samt unnötig gewordener Abhängigkeiten und
+# Einstellungsdateien) oder Flatpak (samt Daten), danach Reste im Home-Ordner zur Auswahl.
+set -u
+T="Programm entfernen"; H=$HOME
+SYSTEM='^(plasma-desktop|plasma-login-manager|plasma-nm|plasma-pa|kscreen|bluedevil|kdialog|systemsettings)$'
+APPS=${PE_APPS:-/usr/share/applications}; USERAPPS=$H/.local/share/applications
+MENUE='X-Programm-Entfernen-Menue=true'
+# CONF dient nur dem Lesen der Liste "wiederherstellen"; die Root-Skripte benutzen /etc/pacman.conf fest
+CONF=${PE_CONF:-/etc/pacman.conf}; PREFIX=${PE_PREFIX:-/usr/}; ME=${PE_ME:-$H/.local/bin/programm-entfernen}
+# Pakete, die mehrere eigenständige Programme bündeln: einzelne Programme darin dürfen gelöscht werden (bei den übrigen SYSTEM-Paketen ist das Paket selbst das Programm)
+KERN='^(plasma-desktop)$'
+html() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; printf '%s' "$s"; }
+
+anzeigename() { awk '/^\[Desktop Action/{exit} /^Name\[de\]=/{d=substr($0,index($0,"=")+1)} /^Name=/&&!n{n=substr($0,index($0,"=")+1)} END{print d?d:n}' "$1"; }
+kommentar() { awk '/^\[Desktop Action/{exit} /^Comment\[de\]=/{d=substr($0,index($0,"=")+1)} /^Comment=/&&!n{n=substr($0,index($0,"=")+1)} END{print d?d:n}' "$1"; }
+# Entfernt unsere Startmenü-Kopie (mit Zusatzzeile) eines gelöschten Programms
+kopie_entfernen() { local b; for b; do grep -q "^$MENUE" "$USERAPPS/$b" 2>/dev/null && rm -f "$USERAPPS/$b"; done; kbuildsycoca6 >/dev/null 2>&1; }
+
+# --- Bausteine des Desktops (Paket in $SYSTEM): nur ihre Dateien löschen, Updates bringen sie nicht zurück ---
+# Dateien des Programms im Paket: Startmenü-Datei, Programmdatei laut Exec=, alles mit der Programm-ID im Namen
+kern_dateien() { # b -> Paketname in $kern_pkg, Dateien in $kern_liste
+  local b=$1 id=${1%.desktop} exe bin f
+  kern_pkg=$(pacman -Qqo -- "$APPS/$b" 2>/dev/null | head -1); kern_liste=()
+  [ -n "$kern_pkg" ] || return 1
+  exe=$(sed -n '/^\[Desktop Entry\]/,/^\[Desktop Action/{s/^Exec=//p}' "$APPS/$b" | head -1 | awk '{print $1}')
+  bin=$(command -v -- "$exe" 2>/dev/null); bin=$(readlink -f -- "$bin" 2>/dev/null)
+  while IFS= read -r f; do
+    [[ $f == "$PREFIX"* && -f $f ]] && kern_liste+=("$f")
+  done < <({ pacman -Qlq "$kern_pkg" | grep -F -e "$id"
+             [ -n "$bin" ] && pacman -Qqo -- "$bin" 2>/dev/null | grep -qx "$kern_pkg" && echo "$bin"
+             echo "$APPS/$b"; } | sort -u)
+  [ ${#kern_liste[@]} -gt 0 ]
+}
+# Die Root-Skripte (pkexec) trauen keinem Argument: Paket und ID werden geprüft, jede Datei muss laut pacman zum Paket gehören.
+# Wer dieses Skript austauschen kann, tauscht auch die Prüfung aus; dagegen hilft nur ein root-eigener Helfer.
+read -r -d '' ROOT_LOESCHEN <<'EOS'
+set -eu
+conf=/etc/pacman.conf; prefix=/usr/
+id=${1:-}; pkg=${2:-}; shift 2 || true
+[[ $id =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Ungültige Programm-ID." >&2; exit 1; }
+[ "$pkg" = plasma-desktop ] || { echo "Dieses Paket darf nicht angefasst werden: $pkg" >&2; exit 1; }
+[ $# -gt 0 ] || { echo "Keine Dateien übergeben." >&2; exit 1; }
+paket=$(pacman -Qlq "$pkg")
+for f; do
+  [[ $f == "$prefix"* && $f != *..* && $f != *$'\n'* ]] || { echo "Pfad nicht erlaubt: $f" >&2; exit 1; }
+  grep -qxF -- "$f" <<<"$paket" || { echo "Gehört nicht zu $pkg: $f" >&2; exit 1; }
+done
+grep -q "^# programm-entfernen BEGIN ${id//./\\.} " "$conf" || {
+  [ -e "$conf.programm-entfernen.bak" ] || cp -p "$conf" "$conf.programm-entfernen.bak"
+  blk=$(mktemp); { echo "# programm-entfernen BEGIN $id $pkg"; for f; do echo "NoExtract = ${f#/}"; done; echo "# programm-entfernen END $id"; } > "$blk"
+  sed -i "/^\[options\]/r $blk" "$conf"; rm -f "$blk"
+}
+rm -f -- "$@"
+EOS
+read -r -d '' ROOT_WIEDER <<'EOS'
+set -eu
+conf=/etc/pacman.conf
+id=${1:-}; pkg=${2:-}
+[[ $id =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "Ungültige Programm-ID." >&2; exit 1; }
+[ "$pkg" = plasma-desktop ] || { echo "Dieses Paket darf nicht angefasst werden: $pkg" >&2; exit 1; }
+grep -qxF "# programm-entfernen BEGIN $id $pkg" "$conf" || { echo "Für $id ist nichts Gelöschtes eingetragen." >&2; exit 1; }
+sed -i "/^# programm-entfernen BEGIN ${id//./\\.} /,/^# programm-entfernen END ${id//./\\.}\$/d" "$conf"
+pacman -S --noconfirm "$pkg"
+EOS
+kern_loeschen() { # b: fragt nach, löscht dann (Passwortfenster)
+  local b=$1 id=${1%.desktop} liste="" f n
+  kern_dateien "$b" || { kdialog --title "$T" --error "Ich finde keine Dateien, die ich sicher entfernen kann."; return 1; }
+  for f in "${kern_liste[@]:0:6}"; do liste+="• $(html "${f##*/}")<br>"; done
+  n=${#kern_liste[@]}; [ "$n" -gt 6 ] && liste+="… und $((n - 6)) weitere<br>"
+  kdialog --title "$T" --icon programm-entfernen --continue-label "Endgültig löschen" --cancel-label "Abbrechen" \
+    --warningcontinuecancel "<p><b>$(html "$(anzeigename "$APPS/$b")")</b> ist Teil deines Desktops (Paket $(html "$kern_pkg")). Gelöscht werden nur die Dateien dieses Programms ($n Stück), der Rest bleibt:</p><p>$liste</p><p>Updates bringen sie nicht zurück. Rückgängig geht über „wiederherstellen“ in der Liste.</p>" || return 0
+  out=$(pkexec bash -c "$ROOT_LOESCHEN" _ "$id" "$kern_pkg" "${kern_liste[@]}" 2>&1) || {
+    kdialog --title "$T" --error "<p>Das Löschen hat nicht geklappt:</p><p>$(html "$(tail -n 3 <<<"$out")" | sed 's/$/<br>/')</p>"; return 1; }
+  kopie_entfernen "$b"; kdialog --title "$T" --passivepopup "Gelöscht." 4
+}
+kern_wiederherstellen() { # id pkg
+  kdialog --title "$T" --icon edit-undo --continue-label "Wiederherstellen" --cancel-label "Abbrechen" \
+    --warningcontinuecancel "<p>Das Paket <b>$(html "$2")</b> wird neu installiert, damit die gelöschten Dateien zurückkommen.</p>" || return 0
+  out=$(pkexec bash -c "$ROOT_WIEDER" _ "$1" "$2" 2>&1) || {
+    kdialog --title "$T" --error "<p>Wiederherstellen hat nicht geklappt:</p><p>$(html "$(tail -n 3 <<<"$out")" | sed 's/$/<br>/')</p>"; return 1; }
+  kdialog --title "$T" --passivepopup "Wiederhergestellt." 4
+}
+# Startmenü-Rechtsklick für Desktop-Bausteine: eigene Menüzeile „Endgültig löschen …“ (Benutzerkopie des Eintrags)
+menue_ergaenzen() {
+  local f b pkg
+  mkdir -p "$USERAPPS"
+  for f in "$APPS"/*.desktop; do
+    b=${f##*/}; [ -e "$USERAPPS/$b" ] && continue
+    grep -q -i -E '^(NoDisplay|Hidden)=true' "$f" && continue
+    pkg=$(pacman -Qqo -- "$f" 2>/dev/null | head -1); [[ $pkg =~ $KERN ]] || continue
+    if grep -q '^Actions=' "$f"; then
+      sed -e 's/^Actions=\(.*[^;]\);*$/Actions=\1;ProgrammEntfernen;/' -e "0,/^\\[Desktop Entry\\]/s//&\\n$MENUE/" "$f"
+    else
+      sed "0,/^\\[Desktop Entry\\]/s//&\\nActions=ProgrammEntfernen;\\n$MENUE/" "$f"
+    fi > "$USERAPPS/$b"
+    printf '\n[Desktop Action ProgrammEntfernen]\nName=Endgültig löschen …\nIcon=edit-delete\nExec=%s --kern %s\n' "$ME" "$b" >> "$USERAPPS/$b"
+  done
+  kbuildsycoca6 >/dev/null 2>&1
+}
+
+# .desktop-Datei (Rechtsklick) -> "pkg:NAME" oder "fp:ID"; auch Kopien auf dem Schreibtisch werden erkannt
+ziel() {
+  local d=$1 b p dir; b=$(basename -- "$d")
+  case $d in pkg:*|fp:*) echo "$d"; return;; esac
+  case $d in */flatpak/exports/share/applications/*) echo "fp:${b%.desktop}"; return;; esac
+  p=$(pacman -Qqo -- "$d" 2>/dev/null | head -1) && [ -n "$p" ] && { echo "pkg:$p"; return; }
+  p=$(pacman -Qqo -- "$APPS/$b" 2>/dev/null | head -1) && [ -n "$p" ] && { echo "pkg:$p"; return; }
+  for dir in /var/lib/flatpak/exports/share/applications "$H/.local/share/flatpak/exports/share/applications"; do
+    [ -e "$dir/$b" ] && { echo "fp:${b%.desktop}"; return; }
+  done
+  return 1
+}
+
+# Startmenü-Rechtsklick „Erweiterungen deinstallieren oder verwalten“ ruft appstream://ID auf.
+# ID -> Datei/Paket suchen; findet sich nichts, bekommt KDEs Discover die Adresse wie bisher.
+[ "${1:-}" = --menue ] && { menue_ergaenzen; exit 0; }
+[ "${1:-}" = --kern ] && { kern_loeschen "${2:?Datei fehlt}"; exit 0; }
+SEITE=programme; [ "${1:-}" = --dateien ] && { SEITE=dateien; shift; }   # Fenster gleich auf der Seite „Dateien“ öffnen
+if [[ ${1:-} == appstream:* ]]; then
+  url=$1; id=${url#appstream:}; id=${id#//}; id=${id%/}; id=${id%.desktop}
+  mkdir -p "${XDG_CACHE_HOME:-$H/.cache}"; echo "$url" > "${XDG_CACHE_HOME:-$H/.cache}/programm-entfernen-letzte-url"
+  gefunden=""
+  for c in "$APPS/$id.desktop" "/usr/share/metainfo/$id.metainfo.xml" "/usr/share/metainfo/$id.appdata.xml" \
+           "/var/lib/flatpak/exports/share/applications/$id.desktop" "$H/.local/share/flatpak/exports/share/applications/$id.desktop"; do
+    case $c in */flatpak/*) [ -e "$c" ] || continue;; esac
+    ziel "$c" >/dev/null && { gefunden=$c; break; }
+  done
+  if [ -z "$gefunden" ]; then  # Paketname aus dem AppStream-Katalog, nur wenn wirklich installiert
+    p=$(LC_ALL=C appstreamcli get "$id.desktop" 2>/dev/null | sed -n 's/^Package: //p' | head -1)
+    [ -n "$p" ] && pacman -Qq -- "$p" >/dev/null 2>&1 && gefunden="pkg:$p"
+  fi
+  [ -n "$gefunden" ] || exec plasma-discover "$url"
+  set -- "$gefunden"
+fi
+
+# --- 1. Auswahl: "Programme" = Pakete mit Startmenü-Eintrag, die kein anderes Paket braucht (schützt das System), plus Flatpaks ---
+if [ $# -gt 0 ]; then
+  sel=()
+  for d in "$@"; do
+    d=${d#file://}; b=$(basename -- "$d")
+    z=$(ziel "$d") || z=""
+    [[ $z == pkg:* && ${z#pkg:} =~ $KERN && -e "$APPS/$b" ]] && z="kern:$b"   # Baustein des Desktops: Dateien löschen
+    [[ $z == pkg:* && ${z#pkg:} =~ $SYSTEM ]] && z=""
+    [ -n "$z" ] || { kdialog --title "$T" --error "Zu diesem Eintrag gehört kein Programm, das ich sicher entfernen kann (selbst kopiert, oder Teil des Desktops)."; exit 1; }
+    sel+=("$z")
+  done
+else
+  # Grundausstattung des Desktops (und dieses Programms selbst) wird gar nicht erst angeboten
+  pakete=$(pacman -Qqo "$APPS"/*.desktop 2>/dev/null | sort -u |
+    grep -v -E "$SYSTEM")
+  # Zeilen: Name <TAB> Beschreibung <TAB> Hinweis <TAB> Tag
+  mapfile -t zeilen < <(
+    { [ -n "$pakete" ] && LC_ALL=C pacman -Qi $pakete |
+        awk '/^Name/{n=$3} /^Description/{sub(/^Description *: */,""); d=$0} /^Required By/&&/None$/{printf "%s\t%s\t\tpkg:%s\n", n, d, n}'
+      command -v flatpak >/dev/null && flatpak list --app --columns=application,name,description |
+        awk -F'\t' '{printf "%s (Flatpak)\t%s\t\tfp:%s\n", $2, $3, $1}'
+    })
+  dateien=("$APPS"/*.desktop)
+  while read -r pfad _ _ _ paket _; do   # "PFAD is owned by PAKET VERSION": Bausteine des Desktops einzeln löschbar
+    [[ $paket =~ $KERN ]] || continue
+    grep -q -i -E '^(NoDisplay|Hidden)=true' "$pfad" && continue
+    zeilen+=("$(anzeigename "$pfad")"$'\t'"$(kommentar "$pfad")"$'\t'"Teil des Desktops"$'\t'"kern:${pfad##*/}")
+  done < <(LC_ALL=C pacman -Qo "${dateien[@]}" 2>/dev/null)
+  while read -r _ _ _ kid kpkg; do   # "# programm-entfernen BEGIN ID PAKET"
+    [ -n "$kid" ] && zeilen+=("$kid"$'\t'"Gelöscht, aus dem Paket $kpkg wiederherstellbar"$'\t'$'\t'"restore:$kid:$kpkg")
+  done < <(grep '^# programm-entfernen BEGIN ' "$CONF" 2>/dev/null)
+  mapfile -t zeilen < <(printf '%s\n' "${zeilen[@]}" | sort -f -t$'\t' -k1,1)
+  [ ${#zeilen[@]} -gt 0 ] || [ "$SEITE" = dateien ] || { kdialog --title "$T" --error "Keine Programme gefunden."; exit 1; }
+
+  fenster=${PE_FENSTER:-$H/.local/bin/programm-entfernen-fenster}
+  if [ -x "$fenster" ] && python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
+    tsv=$(mktemp); errf=$(mktemp); printf '%s\n' "${zeilen[@]}" > "$tsv"
+    out=$("$fenster" "$tsv" --seite "$SEITE" 2>"$errf"); rc=$?
+    fehltext=$(tail -n 3 "$errf"); rm -f "$tsv" "$errf"
+    if [ $rc -gt 1 ]; then  # 0 = OK, 1 = Abbrechen, alles andere = Absturz: nie stillschweigend nichts tun
+      kdialog --title "$T" --error "<p>Das Auswahlfenster ist abgestürzt (Code $rc):</p><p>$(html "$fehltext" | sed 's/$/<br>/')</p>"; exit 1
+    fi
+    sel=(); [ -n "$out" ] && mapfile -t sel <<<"$out"
+  else  # Notlösung ohne Qt: einfache Ankreuzliste
+    items=()
+    for z in "${zeilen[@]}"; do
+      n=${z%%$'\t'*}; r=${z#*$'\t'}; d=${r%%$'\t'*}; r=${r#*$'\t'}; h=${r%%$'\t'*}; tag=${r#*$'\t'}
+      items+=("$tag" "$n – $d${h:+ [$h]}" off)
+    done
+    mapfile -t sel < <(kdialog --title "$T" --icon programm-entfernen --checklist \
+      "Welche Programme sollen entfernt werden? (Haken setzen)" "${items[@]}" --separate-output 2>/dev/null)
+  fi
+fi
+[ ${#sel[@]} -gt 0 ] || exit 0
+pk=(); fp=(); kn=(); rs=(); dat=()
+for s in "${sel[@]}"; do case $s in datei:*) dat+=("${s#datei:}");; pkg:*) pk+=("${s#pkg:}");; fp:*) fp+=("${s#fp:}");; kern:*) kn+=("${s#kern:}");; restore:*) rs+=("${s#restore:}");; esac; done
+# Dateien aus dem Reiter „Dateien“: das eigene Lösch-Programm fragt selbst noch einmal nach
+[ ${#dat[@]} -gt 0 ] && "${PE_SICHER:-$H/.local/bin/sicher-loeschen}" "${dat[@]}"
+for b in "${kn[@]}"; do kern_loeschen "$b"; done
+for r in "${rs[@]}"; do kern_wiederherstellen "${r%%:*}" "${r#*:}"; done
+[ ${#pk[@]} -eq 0 ] && [ ${#fp[@]} -eq 0 ] && exit 0
+
+# --- 2. Vorschau: pacman prüft selbst, ob andere Programme das Paket noch brauchen ---
+weg=("${pk[@]}")
+if [ ${#pk[@]} -gt 0 ]; then
+  if ! out=$(pacman -Rs -p --print-format '%n' "${pk[@]}" 2>&1); then
+    kdialog --title "$T" --error "<p>Das geht so nicht, weil andere Programme es noch brauchen:</p><p>$(html "$(grep '^::' <<<"$out" | head -5)" | sed 's/$/<br>/')</p>"
+    exit 1
+  fi
+  mapfile -t weg < <(grep -E '^[a-z0-9@._+-]+$' <<<"$out")
+fi
+liste=""
+for n in "${weg[@]}"; do liste+="• $(html "$n")<br>"; done
+for n in "${fp[@]}"; do liste+="• $(html "$n") (Flatpak, mit allen Daten)<br>"; done
+kdialog --title "$T" --icon programm-entfernen --continue-label "Entfernen" --cancel-label "Abbrechen" \
+  --warningcontinuecancel "<p><b>Das wird entfernt:</b></p><p>$liste</p><p>Danach zeige ich dir übrig gebliebene Einstellungen und Daten zur Auswahl.</p>" || exit 0
+
+# --- 3. Entfernen ---
+log=$(mktemp); trap 'rm -f "$log"' EXIT; fehler=0
+kdialog --passivepopup "Wird entfernt …" 3 --title "$T" 2>/dev/null &
+[ ${#pk[@]} -gt 0 ] && { pkexec pacman -Rns --noconfirm "${pk[@]}" >>"$log" 2>&1 || fehler=1; }
+for f in "${fp[@]}"; do flatpak uninstall -y --delete-data "$f" >>"$log" 2>&1 || fehler=1; done
+
+# --- 4. Reste im Home-Ordner suchen (nur Treffer mit genau dem Namen, nur von wirklich entfernten) ---
+declare -A rest
+suche() { # Name
+  local n=$1 b v
+  for v in "$n" "${n%-bin}" "${n%-git}" "${n%-appimage}"; do
+    [ ${#v} -ge 3 ] || continue
+    for b in .config .cache .local/share .local/state; do
+      while IFS= read -r -d '' p; do rest[$p]=1; done < <(find "$H/$b" -mindepth 1 -maxdepth 1 -iname "$v" -print0 2>/dev/null)
+    done
+  done
+}
+for n in "${pk[@]}"; do pacman -Qq -- "$n" >/dev/null 2>&1 || suche "$n"; done
+for f in "${fp[@]}"; do [ -e "$H/.var/app/$f" ] && rest["$H/.var/app/$f"]=1; done
+
+if [ ${#rest[@]} -gt 0 ]; then
+  ritems=(); while IFS= read -r p; do
+    ritems+=("$p" "${p/#$H/~}  ($(du -sh -- "$p" 2>/dev/null | cut -f1))" on)
+  done < <(printf '%s\n' "${!rest[@]}" | sort)
+  mapfile -t weg2 < <(kdialog --title "$T" --icon programm-entfernen --checklist \
+    "Übrig geblieben sind diese Einstellungen/Daten. Nimm den Haken weg bei allem, was du behalten willst (z. B. Spielstände)." \
+    "${ritems[@]}" --separate-output 2>/dev/null)
+  for p in "${weg2[@]}"; do [[ $p == "$H"/.* ]] && rm -rf -- "$p"; done
+fi
+
+if [ $fehler -eq 0 ]; then
+  kdialog --title "$T" --passivepopup "Fertig: Programm(e) entfernt." 5
+else
+  kdialog --title "$T" --error "Nicht alles hat geklappt:<br>$(html "$(tail -4 "$log")" | sed 's/$/<br>/')"
+  exit 1
+fi
