@@ -90,8 +90,10 @@ printf '#!/usr/bin/env bash\necho "$HOME/Schreibtisch"\n' > "$w/inst-stubs/xdg-u
 chmod +x "$w/inst-stubs/"*
 touch "$I/.local/bin/programm-entfernen" "$I/.local/share/kio/servicemenus/sicher-loeschen.desktop" "$A/programm-entfernen.desktop" "$I/Schreibtisch/Aufräumen.desktop"
 printf '[Desktop Entry]\nX-Programm-Entfernen-Menue=true\n' > "$A/old-copy.desktop"; printf '[Desktop Entry]\nName=Mine\n' > "$A/mine.desktop"
+mkdir -p "$I/.local/share/icons/hicolor"; touch "$I/.local/share/icons/hicolor/icon-theme.cache"
 : > "$AUFRUFE"; HOME="$I" PATH="$w/inst-stubs:$PATH" "$hier/install.sh" >/dev/null 2>&1; rc=$?
 pruef "install.sh: runs through" '[ $rc -eq 0 ]'
+pruef "install.sh: no icon cache that hides the logo from KDE" '[ ! -e "$I/.local/share/icons/hicolor/icon-theme.cache" ] && ! grep -q "^gtk-update-icon-cache" "$AUFRUFE"'
 pruef "install.sh: files of 0.1.0 are gone" '[ ! -e "$I/.local/bin/programm-entfernen" ] && [ ! -e "$I/.local/share/kio/servicemenus/sicher-loeschen.desktop" ] && [ ! -e "$A/programm-entfernen.desktop" ] && [ ! -e "$I/Schreibtisch/Aufräumen.desktop" ] && [ ! -e "$A/old-copy.desktop" ]'
 pruef "install.sh: the user's own menu entry stays" '[ -e "$A/mine.desktop" ]'
 pruef "install.sh: programs, logo, menus and launchers are in place" '[ -x "$I/.local/bin/clearout" ] && [ -x "$I/.local/bin/clearout-shred" ] && [ -x "$I/.local/bin/clearout-window" ] && [ -s "$I/.local/share/icons/hicolor/scalable/apps/clearout.svg" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-shred.desktop" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-remove.desktop" ] && [ -x "$I/Schreibtisch/Clearout.desktop" ] && grep -q "^MimeType=x-scheme-handler/appstream;" "$A/clearout.desktop"'

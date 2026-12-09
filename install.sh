@@ -19,7 +19,8 @@ install -Dm755 "$here/clearout-shred" "$bin/clearout-shred"
 install -Dm755 "$here/clearout-window" "$bin/clearout-window"
 
 install -Dm644 "$here/icons/clearout.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/clearout.svg"
-gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
+# No icon cache here: KDE then no longer finds the SVG. Remove one that an older version wrote.
+rm -f "$HOME/.local/share/icons/hicolor/icon-theme.cache"
 
 cat > "$menus/clearout-shred.desktop" <<MENU
 [Desktop Entry]
