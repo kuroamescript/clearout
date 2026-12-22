@@ -9,6 +9,8 @@ sprache() { LC=$(head -c 2 "${XDG_CONFIG_HOME:-$H/.config}/clearout/language" 2>
 sprache
 msg() { if [ "$LC" = de ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 SYSTEM='^(plasma-desktop|plasma-login-manager|plasma-nm|plasma-pa|kscreen|bluedevil|kdialog|systemsettings)$'
+# Never removed along with another program: the desktop, the system and the package manager
+SCHUTZ='^(base|base-devel|filesystem|glibc|bash|coreutils|sudo|pacman|systemd|systemd-.*|linux|linux-.*|mesa|nvidia.*|wayland|xorg-server|xorg-xwayland|pipewire|pipewire-.*|wireplumber|networkmanager|polkit|polkit-kde-agent|sddm|plasma|plasma-.*|kwin|kwin-.*|qt6-base|qt6-declarative|qt6-wayland|kio|kdialog|dolphin|konsole|systemsettings|kscreen|bluedevil|cachyos-settings|cachyos-hooks|cachyos-keyring|cachyos-.*mirrorlist)$'
 APPS=${PE_APPS:-/usr/share/applications}; USERAPPS=$H/.local/share/applications
 MENUE='X-Clearout-Menu=true'
 # CONF is only read for the restore list; the root scripts use /etc/pacman.conf directly
@@ -94,25 +96,163 @@ kern_wiederherstellen() { # id pkg
     kdialog --title "$T" --error "$(msg "<p>Restoring did not work:</p>" "<p>Wiederherstellen hat nicht geklappt:</p>")<p>$(html "$(tail -n 3 <<<"$out")" | sed 's/$/<br>/')</p>"; return 1; }
   kdialog --title "$T" --passivepopup "$(msg "Restored." "Wiederhergestellt.")" 4
 }
-# Start menu right-click for desktop components: an extra action "Delete permanently …" (user copy of the entry)
+# Start menu right-click: every program gets "Remove program …", desktop components "Delete permanently …".
+# These are user copies of the entries. They are rebuilt on every run (a systemd path unit starts it when programs
+# come or go), so updates and removed programs leave no stale copies. A copy the user edited since (for example
+# with the menu editor) no longer matches its recorded checksum and is left alone.
+FPAPPS=("${PE_FPAPPS:-/var/lib/flatpak/exports/share/applications}" "$H/.local/share/flatpak/exports/share/applications")
+MENUSUMS=${XDG_STATE_HOME:-$H/.local/state}/clearout/menu-copies
+menue_stand() { LC_ALL=C stat -c %.9Y -- "$APPS" "${FPAPPS[@]}" 2>/dev/null | tr '\n' ' '; }
+menue_eintrag() { # source file, action id, English name, German name, Exec, optional marker line -> entry with the extra action
+  if grep -q '^Actions=.*[^;]' "$1"; then
+    sed -e "s/^Actions=\\(.*[^;]\\);*\$/Actions=\\1;$2;/" -e "0,/^\\[Desktop Entry\\]/s//&${6:+\\n$6}/" "$1"
+  else
+    sed -e '/^Actions=;*$/d' -e "0,/^\\[Desktop Entry\\]/s//&\\nActions=$2;${6:+\\n$6}/" "$1"
+  fi
+  printf '\n[Desktop Action %s]\nName=%s\nName[de]=%s\nIcon=clearout\nExec=%s\n' "$2" "$3" "$4" "$5"
+}
+# Programs installed by hand only have an entry in $USERAPPS. It belongs to the user, so it is kept and only gets the action added.
+# Entries that already have it are not written again: the path unit watching this folder would never come to rest otherwise.
+# shortcut: linked entries and file names with quotes, \, $, % or ` are skipped, handle them when someone has one
+menue_eigene() {
+  local f b pkg tmp neu=0
+  for f in "$USERAPPS"/*.desktop; do
+    b=${f##*/}
+    [[ -f $f && ! -L $f && $b != clearout.desktop && $f != *[\"\\\$%\`]* ]] || continue
+    grep -q -i -E "^(NoDisplay|Hidden)=true|^$MENUE|^\[Desktop Action Clearout" "$f" && continue
+    grep -q '^\[Desktop Entry\]' "$f" && grep -q '^Exec=' "$f" || continue
+    pkg=""; [ -e "$APPS/$b" ] && pkg=$(pacman -Qqo -- "$APPS/$b" 2>/dev/null | head -1)
+    [[ $pkg =~ $KERN || $pkg =~ $SYSTEM ]] && continue
+    tmp=$(mktemp "$USERAPPS/.clearout.XXXXXX") || return 1
+    menue_eintrag "$f" ClearoutRemove "Remove program …" "Programm entfernen …" "$ME \"$f\"" > "$tmp" &&
+      chmod --reference="$f" "$tmp" && mv -f -- "$tmp" "$f" && neu=1
+    rm -f -- "$tmp"
+  done
+  [ $neu -eq 0 ] || kbuildsycoca6 >/dev/null 2>&1
+}
 menue_ergaenzen() {
-  local f b pkg
-  mkdir -p "$USERAPPS"
-  for f in "$APPS"/*.desktop; do
-    b=${f##*/}; [ -e "$USERAPPS/$b" ] && continue
-    grep -q -i -E '^(NoDisplay|Hidden)=true' "$f" && continue
-    pkg=$(pacman -Qqo -- "$f" 2>/dev/null | head -1); [[ $pkg =~ $KERN ]] || continue
-    if grep -q '^Actions=' "$f"; then
-      sed -e 's/^Actions=\(.*[^;]\);*$/Actions=\1;ClearoutDelete;/' -e "0,/^\\[Desktop Entry\\]/s//&\\n$MENUE/" "$f"
-    else
-      sed "0,/^\\[Desktop Entry\\]/s//&\\nActions=ClearoutDelete;\\n$MENUE/" "$f"
-    fi > "$USERAPPS/$b"
-    printf '\n[Desktop Action ClearoutDelete]\nName=Delete permanently …\nName[de]=Endgültig löschen …\nIcon=clearout\nExec=%s --component %s\n' "$ME" "$b" >> "$USERAPPS/$b"
+  local f b pkg pfad stand="" sum
+  local -A besitzer summe
+  mkdir -p "$USERAPPS" "${MENUSUMS%/*}"
+  until [ "$stand" = "$(menue_stand)" ]; do   # pacman may still be writing: repeat until the folders stay the same
+    stand=$(menue_stand); summe=()
+    [ -e "$MENUSUMS" ] && while read -r sum b; do summe[$b]=$sum; done < "$MENUSUMS"
+    for f in $(grep -l -s "^$MENUE" "$USERAPPS"/*.desktop); do   # file names of desktop entries have no spaces
+      b=${f##*/}; sum=$(sha256sum < "$f"); sum=${sum%% *}
+      # without a record (first run of this version) every marked copy counts as ours
+      [ ! -e "$MENUSUMS" ] || [ "${summe[$b]:-}" = "$sum" ] && rm -f -- "$f"
+    done
+    besitzer=()
+    while read -r pfad _ _ _ pkg _; do besitzer[$pfad]=$pkg; done < <(LC_ALL=C pacman -Qo "$APPS"/*.desktop 2>/dev/null)
+    : > "$MENUSUMS"
+    for f in "$APPS"/*.desktop "${FPAPPS[0]}"/*.desktop "${FPAPPS[1]}"/*.desktop; do
+      [ -f "$f" ] || continue
+      b=${f##*/}; [ -e "$USERAPPS/$b" ] && continue   # the user's own copy is never touched
+      grep -q -i -E '^(NoDisplay|Hidden)=true' "$f" && continue
+      case $f in "$APPS"/*) pkg=${besitzer[$f]:-}; [ -n "$pkg" ] || continue;; *) pkg="";; esac
+      if [[ $pkg =~ $KERN ]]; then
+        menue_eintrag "$f" ClearoutDelete "Delete permanently …" "Endgültig löschen …" "$ME --component $b" "$MENUE" > "$USERAPPS/$b"
+      elif [[ $pkg =~ $SYSTEM ]]; then continue
+      else
+        menue_eintrag "$f" ClearoutRemove "Remove program …" "Programm entfernen …" "$ME $f" "$MENUE" > "$USERAPPS/$b"
+      fi
+      sum=$(sha256sum < "$USERAPPS/$b"); echo "${sum%% *} $b" >> "$MENUSUMS"
+    done
   done
   kbuildsycoca6 >/dev/null 2>&1
 }
 
-# .desktop file (right-click) -> "pkg:NAME" or "fp:ID"; copies on the desktop are recognised too
+# Leftovers in the home folder with exactly this name -> keys of the array rest
+suche() { # name
+  local n=$1 b v
+  for v in "$n" "${n%-bin}" "${n%-git}" "${n%-appimage}"; do
+    [ ${#v} -ge 3 ] || continue
+    for b in .config .cache .local/share .local/state; do
+      while IFS= read -r -d '' p; do rest[$p]=1; done < <(find "$H/$b" -mindepth 1 -maxdepth 1 -iname "$v" -print0 2>/dev/null)
+    done
+  done
+}
+# Programs installed by hand: no package manager knows their files, so they are worked out from the menu entry.
+# Ticked: what the entry starts and folders that carry the program's name. Not ticked: guesses and personal data.
+# Nothing outside the usual program folders is offered, so a script started from a project folder stays.
+eigen_loeschen() { # .desktop file in $USERAPPS
+  local d=$1 b=${1##*/} id name exec exe="" a c p n l rel ordner dl desk conf text out rx groesse fehl=0
+  local -a w=() ritems=() wahl=(); local -A an=() rest=()
+  id=${b%.desktop}; [[ $id =~ ^[a-z]{2,}\.[A-Za-z0-9_-]+\.. ]] && id=${id##*.}   # org.vendor.Name -> Name
+  name=$(anzeigename "$d"); conf=${XDG_CONFIG_HOME:-$H/.config}
+  dl=$(xdg-user-dir DOWNLOAD 2>/dev/null); desk=$(xdg-user-dir DESKTOP 2>/dev/null)   # not set up: prints the home folder
+  exec=$(sed -n '/^\[Desktop Entry\]/,/^\[Desktop Action/{s/^Exec=//p}' "$d" | head -1)
+  mapfile -t w < <(xargs printf '%s\n' <<<"$exec" 2>/dev/null)
+  for a in "${w[@]}"; do
+    if [ -z "$exe" ]; then
+      [[ $a == env || $a == */env || $a =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || exe=$(command -v -- "$a" || echo "$a")
+    elif [[ $a == /* || -f $a ]]; then exe=$a; break   # "python3 /x/app.py": the file is the program (even if it is gone), not what runs it
+    fi
+  done
+  [[ $exe == /* ]] && exe=$(realpath -s -- "$exe")   # no ".." in the comparisons below
+  klein() { tr -cd '[:alnum:]' <<<"${1,,}"; }
+  for p in "$exe" "$(readlink -f -- "$exe")"; do
+    [[ $p == "$H"/* && -f $p ]] || continue
+    [[ $p == "$H/.local/bin/"* || ${p,,} == *.appimage ]] && an[$p]=on
+    for c in "$H/.local/opt" "$H/.local/lib" "$H/.local/share" "$H/Applications" "$H/opt" "$H/Games" "$dl"; do
+      [[ $c == "$H"/?* && $p == "$c"/* ]] || continue
+      rel=${p#"$c"/}; ordner=$c/${rel%%/*}; n=$(klein "$id")
+      if [ "$ordner" = "$p" ]; then [ -x "$p" ] && an[$p]=on || an[$p]=${an[$p]:-off}
+      elif [ ${#n} -ge 3 ] && [[ $(klein "${ordner##*/}") == *"$n"* ]]; then an[$ordner]=on; unset 'an[$p]'
+      elif [[ $c != "$H/.local/"@(lib|share) ]]; then an[$ordner]=off; [ -x "$p" ] && an[$p]=on   # may hold other things too
+      fi
+    done
+  done
+  text=""; [ ${#an[@]} -gt 0 ] || [ ! -e "$exe" ] || text=$(msg "The program it starts stays, because it is not in a program folder of yours or other programs may use it:" "Das gestartete Programm selbst bleibt, weil es in keinem deiner Programmordner liegt oder andere Programme es brauchen könnten:")$'\n'"${exe/#$H/\~}"$'\n\n'
+  # What points to it: links in ~/.local/bin, other menu entries, autostart, user services
+  for p in "${!an[@]}"; do
+    for l in "$H/.local/bin"/*; do [[ -L $l && $(readlink -f -- "$l") == "$p"?(/*) ]] && an[$l]=${an[$p]}; done
+    [ "${an[$p]}" = on ] || continue
+    rx=$(sed 's/[][\\.*^$+?(){}|]/\\&/g' <<<"$p")
+    while IFS= read -r l; do [ "$l" = "$d" ] || an[$l]=on; done < <(
+      grep -l -s -E "^Exec(Start)?=.*$rx([\"' /]|\$)" "$USERAPPS"/*.desktop "$conf/autostart"/*.desktop "$conf/systemd/user"/*.service)
+  done
+  for p in "$conf/autostart/$b" "$conf/systemd/user/$id.service"; do [ -f "$p" ] && an[$p]=on; done
+  [[ $desk == "$H"/?* && -f $desk/$b ]] && an[$desk/$b]=on
+  p=$(sed -n 's/^Icon=//p' "$d" | head -1); [[ $p == "$H/.local/share/icons/"* && $p != *..* && -f $p ]] && an[$p]=on
+  for n in "$id" "$name"; do
+    [[ ${#n} -ge 3 && $n != *[]*?[\\/]* ]] || continue
+    while IFS= read -r -d '' p; do an[$p]=on; done < <(find "$H/.local/opt" "$H/.local/lib" -mindepth 1 -maxdepth 1 -iname "$n" -print0 2>/dev/null)
+    suche "$n"
+  done
+  for p in "${!rest[@]}"; do an[$p]=${an[$p]:-off}; done
+
+  if [ ${#an[@]} -eq 0 ]; then
+    kdialog --title "$T" --icon clearout --continue-label "$(msg Remove Entfernen)" --cancel-label "$(msg Cancel Abbrechen)" \
+      --warningcontinuecancel "$(msg "Only the start menu entry “$name” is deleted." "Gelöscht wird nur der Startmenü-Eintrag „$name“.")"$'\n\n'"$text" || return 0
+  else
+    while IFS= read -r p; do
+      groesse=$(timeout 5 du -sh -- "$p" 2>/dev/null | cut -f1)
+      ritems+=("$p" "${p/#$H/\~}${groesse:+  ($groesse)}" "${an[$p]}")
+    done < <(printf '%s\n' "${!an[@]}" | sort)
+    out=$(kdialog --title "$T" --icon clearout --ok-label "$(msg "Delete permanently" "Endgültig löschen")" --cancel-label "$(msg Cancel Abbrechen)" \
+      --checklist "$(msg \
+        "“$name” was installed by hand. Everything ticked is deleted permanently, and so is its start menu entry." \
+        "„$name“ wurde von Hand installiert. Alles mit Haken wird endgültig gelöscht, der Startmenü-Eintrag auch.")"$'\n\n'"$text$(msg \
+        "Settings and data are not ticked. Tick them if they should go too (they may contain game saves)." \
+        "Einstellungen und Daten haben keinen Haken. Setze ihn, wenn sie auch weg sollen (z. B. Spielstände).")" \
+      "${ritems[@]}" --separate-output 2>/dev/null) || return 0
+    [ -n "$out" ] && mapfile -t wahl <<<"$out"
+  fi
+  out=""
+  for p in "${wahl[@]}"; do
+    [[ $p == "$H"/?* && -n ${an[$p]:-} ]] || continue
+    [[ $p == "$conf/systemd/user/"* ]] && systemctl --user disable --now "${p##*/}" >/dev/null 2>&1
+    out+=$(rm -rf -- "$p" 2>&1) || fehl=1
+  done
+  if [ $fehl -ne 0 ]; then   # the menu entry stays, so it can be tried again
+    kdialog --title "$T" --error "$(msg "Not everything worked:" "Nicht alles hat geklappt:")<br>$(html "$(tail -n 4 <<<"$out")" | sed 's/$/<br>/')"; return 1
+  fi
+  rm -f -- "$d"; kbuildsycoca6 >/dev/null 2>&1
+  kdialog --title "$T" --passivepopup "$(msg "Deleted." "Gelöscht.")" 4
+}
+
+# .desktop file (right-click) -> "pkg:NAME", "fp:ID" or "own:FILE" (installed by hand); copies on the desktop are recognised too
 ziel() {
   local d=$1 b p dir; b=$(basename -- "$d")
   case $d in pkg:*|fp:*) echo "$d"; return;; esac
@@ -122,10 +262,12 @@ ziel() {
   for dir in /var/lib/flatpak/exports/share/applications "$H/.local/share/flatpak/exports/share/applications"; do
     [ -e "$dir/$b" ] && { echo "fp:${b%.desktop}"; return; }
   done
+  [ "$b" != clearout.desktop ] && grep -q '^Exec=' "$USERAPPS/$b" 2>/dev/null && ! grep -q "^$MENUE" "$USERAPPS/$b" && { echo "own:$USERAPPS/$b"; return; }
   return 1
 }
 
-[ "${1:-}" = --menu ] && { menue_ergaenzen; exit 0; }
+[ "${1:-}" = --menu ] && { menue_ergaenzen; menue_eigene; exit 0; }
+[ "${1:-}" = --menu-own ] && { menue_eigene; exit 0; }
 [ "${1:-}" = --component ] && { kern_loeschen "${2:?file missing}"; exit 0; }
 SEITE=programs; [ "${1:-}" = --files ] && { SEITE=files; shift; }   # open the window on the Files tab
 # The start menu entry "Uninstall or Manage Add-Ons" opens appstream://ID.
@@ -135,7 +277,7 @@ if [[ ${1:-} == appstream:* ]]; then
   mkdir -p "${XDG_CACHE_HOME:-$H/.cache}"; echo "$url" > "${XDG_CACHE_HOME:-$H/.cache}/clearout-last-url"
   gefunden=""
   for c in "$APPS/$id.desktop" "/usr/share/metainfo/$id.metainfo.xml" "/usr/share/metainfo/$id.appdata.xml" \
-           "/var/lib/flatpak/exports/share/applications/$id.desktop" "$H/.local/share/flatpak/exports/share/applications/$id.desktop"; do
+           "/var/lib/flatpak/exports/share/applications/$id.desktop" "$H/.local/share/flatpak/exports/share/applications/$id.desktop" "$USERAPPS/$id.desktop"; do
     case $c in */flatpak/*) [ -e "$c" ] || continue;; esac
     ziel "$c" >/dev/null && { gefunden=$c; break; }
   done
@@ -205,48 +347,59 @@ else
   fi
 fi
 [ ${#sel[@]} -gt 0 ] || exit 0
-pk=(); fp=(); kn=(); rs=(); dat=()
-for s in "${sel[@]}"; do case $s in datei:*) dat+=("${s#datei:}");; pkg:*) pk+=("${s#pkg:}");; fp:*) fp+=("${s#fp:}");; kern:*) kn+=("${s#kern:}");; restore:*) rs+=("${s#restore:}");; esac; done
+pk=(); fp=(); kn=(); rs=(); dat=(); eig=()
+for s in "${sel[@]}"; do case $s in datei:*) dat+=("${s#datei:}");; own:*) eig+=("${s#own:}");; pkg:*) pk+=("${s#pkg:}");; fp:*) fp+=("${s#fp:}");; kern:*) kn+=("${s#kern:}");; restore:*) rs+=("${s#restore:}");; esac; done
 # Files from the Files tab: the shred program asks once more on its own
 [ ${#dat[@]} -gt 0 ] && "${PE_SICHER:-$H/.local/bin/clearout-shred}" "${dat[@]}"
 for b in "${kn[@]}"; do kern_loeschen "$b"; done
+for d in "${eig[@]}"; do eigen_loeschen "$d"; done
 for r in "${rs[@]}"; do kern_wiederherstellen "${r%%:*}" "${r#*:}"; done
 [ ${#pk[@]} -eq 0 ] && [ ${#fp[@]} -eq 0 ] && exit 0
 
 # Preview: pacman itself checks whether other programs still need the package
-weg=("${pk[@]}")
+weg=("${pk[@]}"); mit=(); flags=-Rns
+paketliste() { grep -E '^[a-z0-9@._+-]+$'; }
 if [ ${#pk[@]} -gt 0 ]; then
   if ! out=$(pacman -Rs -p --print-format '%n' "${pk[@]}" 2>&1); then
-    kdialog --title "$T" --error "$(msg "<p>This won't work because other programs still need it:</p>" "<p>Das geht so nicht, weil andere Programme es noch brauchen:</p>")<p>$(html "$(grep '^::' <<<"$out" | head -5)" | sed 's/$/<br>/')</p>"
-    exit 1
+    # Other packages still need it: they go along (pacman -c), but never the desktop or the system itself.
+    # Without -s here, so a meta package that goes along does not take all the programs it pulled in with it.
+    mapfile -t weg < <(pacman -Rc -p --print-format '%n' "${pk[@]}" 2>/dev/null | paketliste)
+    mapfile -t mit < <(printf '%s\n' "${weg[@]}" | grep -vxF -f <(printf '%s\n' "${pk[@]}"))
+    schutz=$(printf '%s\n' "${mit[@]}" | grep -E "$SCHUTZ" | head -5)
+    if [ ${#mit[@]} -eq 0 ] || [ -n "$schutz" ]; then
+      grund=${schutz:-$(grep '^::' <<<"$out" | head -5)}
+      kdialog --title "$T" --error "$(msg "<p>This can't be removed because these parts of your system still need it:</p>" "<p>Das lässt sich nicht entfernen, weil diese Teile deines Systems es noch brauchen:</p>")<p>$(html "$grund" | sed 's/$/<br>/')</p>"
+      exit 1
+    fi
+    flags=-Rnc
+  else
+    mapfile -t weg < <(paketliste <<<"$out")
   fi
-  mapfile -t weg < <(grep -E '^[a-z0-9@._+-]+$' <<<"$out")
 fi
 liste=""
-for n in "${weg[@]}"; do liste+="• $(html "$n")<br>"; done
+for n in "${weg[@]}"; do grep -qxF -- "$n" <(printf '%s\n' "${mit[@]}") || liste+="• $(html "$n")<br>"; done
 for n in "${fp[@]}"; do liste+="• $(html "$n") $(msg "(Flatpak, with all its data)" "(Flatpak, mit allen Daten)")<br>"; done
+if [ ${#mit[@]} -gt 0 ]; then
+  liste+="</p><p>$(msg "<b>These programs need it and are removed along with it:</b>" "<b>Diese Programme brauchen es und werden mitentfernt:</b>")<br>"
+  for n in "${mit[@]}"; do liste+="• $(html "$n")<br>"; done
+fi
 kdialog --title "$T" --icon clearout --continue-label "$(msg Remove Entfernen)" --cancel-label "$(msg Cancel Abbrechen)" \
   --warningcontinuecancel "$(msg \
     "<p><b>This will be removed:</b></p><p>$liste</p><p>Afterwards I'll show you the settings and data that were left behind, so you can choose what goes.</p>" \
     "<p><b>Das wird entfernt:</b></p><p>$liste</p><p>Danach zeige ich dir übrig gebliebene Einstellungen und Daten zur Auswahl.</p>")" || exit 0
 
+# The user's own versions of packaged entries: they go when the program is gone, or the menu would keep a dead entry
+eigene=(); for f in "$USERAPPS"/*.desktop; do [ -e "$APPS/${f##*/}" ] || [ -e "${FPAPPS[0]}/${f##*/}" ] || [ -e "${FPAPPS[1]}/${f##*/}" ] && eigene+=("$f"); done
 log=$(mktemp); trap 'rm -f "$log"' EXIT; fehler=0
 kdialog --passivepopup "$(msg "Removing …" "Wird entfernt …")" 3 --title "$T" 2>/dev/null &
-[ ${#pk[@]} -gt 0 ] && { pkexec pacman -Rns --noconfirm "${pk[@]}" >>"$log" 2>&1 || fehler=1; }
+[ ${#pk[@]} -gt 0 ] && { pkexec pacman "$flags" --noconfirm "${pk[@]}" >>"$log" 2>&1 || fehler=1; }
 for f in "${fp[@]}"; do flatpak uninstall -y --delete-data "$f" >>"$log" 2>&1 || fehler=1; done
 
 # Leftovers in the home folder (exact name matches only, only for packages that are really gone)
 declare -A rest
-suche() { # name
-  local n=$1 b v
-  for v in "$n" "${n%-bin}" "${n%-git}" "${n%-appimage}"; do
-    [ ${#v} -ge 3 ] || continue
-    for b in .config .cache .local/share .local/state; do
-      while IFS= read -r -d '' p; do rest[$p]=1; done < <(find "$H/$b" -mindepth 1 -maxdepth 1 -iname "$v" -print0 2>/dev/null)
-    done
-  done
-}
-for n in "${pk[@]}"; do pacman -Qq -- "$n" >/dev/null 2>&1 || suche "$n"; done
+for n in "${pk[@]}" "${mit[@]}"; do pacman -Qq -- "$n" >/dev/null 2>&1 || suche "$n"; done
+for f in "${eigene[@]}"; do [ -e "$APPS/${f##*/}" ] || [ -e "${FPAPPS[0]}/${f##*/}" ] || [ -e "${FPAPPS[1]}/${f##*/}" ] || rm -f -- "$f"; done
+menue_ergaenzen   # removed programs lose their start menu copy
 for f in "${fp[@]}"; do [ -e "$H/.var/app/$f" ] && rest["$H/.var/app/$f"]=1; done
 
 if [ ${#rest[@]} -gt 0 ]; then

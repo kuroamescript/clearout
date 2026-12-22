@@ -9,13 +9,14 @@ case "$*" in
  "-Qlq plasma-desktop") printf '%s\n' "$W/usr/bin/plasma-emojier" "$W/usr/share/kglobalaccel/org.kde.plasma.emojier.desktop" "$W/usr/share/locale/de/org.kde.plasma.emojier.mo" "$W/usr/share/andere-datei.txt" "$W/usr/share/verzeichnis/" "$PE_APPS/org.kde.plasma.emojier.desktop";;
  "-Qqo -- "*/usr/bin/plasma-emojier) echo plasma-desktop;;
  "-S --noconfirm "*) echo "$*" >> "$W/aufruf";;
- "-Qo "*) shift; for f; do case "$f" in */org.kde.plasma.emojier.desktop) echo "$f is owned by plasma-desktop 1-1";; */emoji.desktop) echo "$f is owned by plasma-desktop 1-1";; */fakeapp.desktop) echo "$f is owned by fakeapp 1-1";; esac; done;;
+ "-Qo "*) shift; for f; do case "$f" in */org.kde.plasma.emojier.desktop) echo "$f is owned by plasma-desktop 1-1";; */emoji.desktop) echo "$f is owned by plasma-desktop 1-1";; */fakeapp.desktop) echo "$f is owned by fakeapp 1-1";; */systemsettings.desktop) echo "$f is owned by systemsettings 1-1";; esac; done;;
  "-Qqo --"*) case "$3" in */applications/emoji.desktop|*/applications/org.kde.plasma.emojier.desktop) echo plasma-desktop;; */applications/fakeapp.desktop) echo fakeapp;; */applications/plasma-desktop.desktop) echo plasma-desktop;; *) exit 1;; esac;;
  -Qqo*) printf 'fakeapp\nother\n';;
  -Qi*) printf 'Name : fakeapp\nDescription : Ein Test\nRequired By : None\nName : other\nDescription : Zweites\nRequired By : fakeapp\n';;
  "-Rs -p"*) [ "${PACMAN_NEIN:-}" ] && { echo ":: Entfernen von fakeapp verletzt Abhängigkeit, benötigt von wichtig"; exit 1; }; printf 'fakeapp\nfakelib\n';;
  "-Qq --"*) [ ! -e "$W/removed" ];;
- "-Rns --noconfirm"*) echo "$*" >> "$W/aufruf"; touch "$W/removed";;
+ "-Rc -p"*) printf 'fakeapp\n'; [ -n "${PACMAN_MIT:-}" ] && printf '%s\n' $PACMAN_MIT;;
+ "-Rns --noconfirm"*|"-Rnc --noconfirm"*) echo "$*" >> "$W/aufruf"; touch "$W/removed";;
 esac
 S
 cat > "$w/bin/pkexec" <<'S'
@@ -26,6 +27,8 @@ fi
 exec "$@"
 S
 printf '#!/usr/bin/env bash\ntrue\n' > "$w/bin/kbuildsycoca6"
+printf '#!/usr/bin/env bash\necho "$*" >> "$W/systemctl"\n' > "$w/bin/systemctl"
+printf '#!/usr/bin/env bash\ncase $1 in DOWNLOAD) echo "${DL:-$HOME}";; *) echo "$HOME/Schreibtisch";; esac\n' > "$w/bin/xdg-user-dir"
 printf '#!/usr/bin/env bash\necho "$*" >> "$W/discover"\n' > "$w/bin/plasma-discover"
 cat > "$w/bin/appstreamcli" <<'S'
 #!/usr/bin/env bash
@@ -40,12 +43,16 @@ cat > "$w/bin/kdialog" <<'S'
 echo "$*" >> "$W/log"
 case "$*" in
  *--checklist*"Which programs"*) printf '%s\n' $KD_SEL;;
+ *--checklist*"installed by hand"*) [ "${KD_ANTWORT:-ja}" = ja ] || exit 1
+   # as in the real dialog: without KD_REST the preselected entries come back
+   if [ -n "${KD_REST+x}" ]; then printf '%s\n' "$KD_REST"; else while [ $# -ge 3 ]; do [ "$3" = on ] && { echo "$1"; shift 2; }; shift; done; fi;;
  *--checklist*) printf '%s\n' "$KD_REST";;
  *warningyesnocancel*) exit "${KD_WAHL:-1}";;
  *warningcontinuecancel*) [ "${KD_ANTWORT:-ja}" = ja ];;
 esac
 S
-chmod +x "$w/bin/"*; export PE_FENSTER=/nicht/da W="$w" PATH="$w/bin:$PATH" HOME="$w/home"
+chmod +x "$w/bin/"*; export PE_FENSTER=/nicht/da W="$w" PATH="$w/bin:$PATH" HOME="$w/home" PE_FPAPPS="$w/flatpak-apps"
+unset XDG_STATE_HOME
 unset LANGUAGE LC_ALL LC_MESSAGES XDG_CONFIG_HOME; export LANG=C
 mkdir -p "$HOME/.config/fakeapp" "$HOME/.cache/FakeApp" "$HOME/.config/anderes" "$HOME/.var/app/org.test.App" "$HOME/.local/share/fakeapp-bin"
 echo x > "$HOME/.config/fakeapp/c"; echo x > "$HOME/.cache/FakeApp/c"
@@ -57,6 +64,14 @@ pruef "Cancel removes nothing" '[ ! -e "$W/aufruf" ]'
 # b) pacman refuses (still needed): error message, nothing removed
 KD_SEL="pkg:fakeapp" PACMAN_NEIN=1 "$hier/clearout"; rc=$?
 pruef "Dependency: error, nothing removed" '[ $rc -eq 1 ] && [ ! -e "$W/aufruf" ] && grep -q -- --error "$W/log"'
+# b2) Needed by the desktop itself: refused, the reason names it
+: > "$W/log"; KD_SEL="pkg:fakeapp" PACMAN_NEIN=1 PACMAN_MIT="kwin plasma-workspace" "$hier/clearout"; rc=$?
+pruef "Needed by the desktop: refused, nothing removed" '[ $rc -eq 1 ] && [ ! -e "$W/aufruf" ] && grep -q -- "--error.*kwin" "$W/log"'
+# b3) Needed by an ordinary program: it is listed and goes along (pacman -Rnc, without -s)
+: > "$W/log"; KD_SEL="pkg:fakeapp" PACMAN_NEIN=1 PACMAN_MIT="needsfake" KD_REST="" "$hier/clearout"
+pruef "Needed by a program: it is listed and removed along with it" 'grep -q "removed along with it:.*needsfake" "$W/log" && grep -q -- "-Rnc --noconfirm fakeapp" "$W/aufruf"'
+rm -f "$W/removed" "$W/aufruf"; KD_SEL="pkg:fakeapp" PACMAN_NEIN=1 PACMAN_MIT="needsfake" KD_ANTWORT=nein "$hier/clearout"
+pruef "Needed by a program: Cancel removes nothing" '[ ! -e "$W/aufruf" ]'
 # c) Remove package + Flatpak, leftovers: only two of three matches ticked
 KD_SEL=$'pkg:fakeapp\nfp:org.test.App' KD_REST=$"$HOME/.config/fakeapp"$'\n'"$HOME/.var/app/org.test.App" "$hier/clearout"
 pruef "pacman -Rns called" 'grep -q -- "-Rns --noconfirm fakeapp" "$W/aufruf"'
@@ -121,7 +136,25 @@ pruef "Block from 0.1.0: restoring removes it and reinstalls the package" '! gre
 rm -f "$HOME/.local/share/applications/"*.desktop; printf '[Desktop Entry]\nName=Emoji Selector\nActions=a;b;\n[Desktop Action a]\nName=A\n' > "$PE_APPS/org.kde.plasma.emojier.desktop"
 export PE_ME="/x/clearout"; "$hier/clearout" --menu; M="$HOME/.local/share/applications/org.kde.plasma.emojier.desktop"
 pruef "Menu: action added, existing ones stay" 'grep -q "^Actions=a;b;ClearoutDelete;$" "$M" && grep -q "Exec=/x/clearout --component org.kde.plasma.emojier.desktop" "$M" && grep -q "Desktop Action a" "$M" && grep -q "^X-Clearout-Menu" "$M" && grep -q "^Name\[de\]=Endgültig löschen" "$M"'
-pruef "Menu: other entries get no copy" '[ ! -e "$HOME/.local/share/applications/fakeapp.desktop" ]'
+U="$HOME/.local/share/applications"; S="$HOME/.local/state/clearout/menu-copies"
+pruef "Menu: every program gets Remove program" 'grep -q "^Actions=ClearoutRemove;$" "$U/fakeapp.desktop" && grep -q "^Exec=/x/clearout $PE_APPS/fakeapp.desktop$" "$U/fakeapp.desktop" && grep -q "^Name\[de\]=Programm entfernen …$" "$U/fakeapp.desktop" && grep -q "^Exec=f$" "$U/fakeapp.desktop"'
+# Rebuilding: stale copies go, the user's own and edited copies stay, Flatpaks and changed entries are picked up
+rm -f "$U/"*.desktop "$S"; mkdir -p "$PE_FPAPPS"
+printf '[Desktop Entry]\nName=Settings\n' > "$PE_APPS/systemsettings.desktop"
+printf '[Desktop Entry]\nName=Test App\nExec=flatpak run org.test.App\n' > "$PE_FPAPPS/org.test.App.desktop"
+printf '[Desktop Entry]\nName=Mine\n' > "$U/emoji.desktop"; printf '[Desktop Entry]\nX-Clearout-Menu=true\nName=Gone\n' > "$U/gone.desktop"
+"$hier/clearout" --menu
+pruef "Menu: copy of a program that is gone is removed" '[ ! -e "$U/gone.desktop" ]'
+pruef "Menu: the user's own entry stays untouched" '[ "$(cat "$U/emoji.desktop")" = "[Desktop Entry]
+Name=Mine" ]'
+pruef "Menu: system programs get no entry" '[ ! -e "$U/systemsettings.desktop" ]'
+pruef "Menu: Flatpaks get Remove program" 'grep -q "^Exec=/x/clearout $PE_FPAPPS/org.test.App.desktop$" "$U/org.test.App.desktop"'
+echo "Icon=my-icon" >> "$U/fakeapp.desktop"; sed -i "s/^Name=Emoji Selector$/Name=Emoji Picker/" "$PE_APPS/org.kde.plasma.emojier.desktop"; rm "$PE_FPAPPS/org.test.App.desktop"
+"$hier/clearout" --menu
+pruef "Menu: a copy the user edited stays" 'grep -q "^Icon=my-icon$" "$U/fakeapp.desktop"'
+pruef "Menu: a changed entry is rebuilt" 'grep -q "^Name=Emoji Picker$" "$U/org.kde.plasma.emojier.desktop" && grep -q ClearoutDelete "$U/org.kde.plasma.emojier.desktop"'
+pruef "Menu: an uninstalled Flatpak loses its copy" '[ ! -e "$U/org.test.App.desktop" ]'
+rm -f "$PE_APPS/systemsettings.desktop"
 # i) Selection window: gets name, description, hint, tag
 rm -f "$W/log" "$HOME/.local/share/applications/"*.desktop
 printf '#!/usr/bin/env bash\ncp "$1" "$W/tsv"\necho pkg:fakeapp\n' > "$w/fenster-stub"; chmod +x "$w/fenster-stub"
@@ -239,4 +272,52 @@ PY
 pruef "Language: the window starts in the system language" '[ "$(sed -n 1p <<<"$sprach_ergebnis")" = "Delete securely | English" ]'
 pruef "Language: switching translates the window and keeps the ticks" '[ "$(sed -n 2p <<<"$sprach_ergebnis")" = "Sicher löschen | Programme | 1 Eintrag ausgewählt | True ['"'"'Ordner'"'"'] | de" ]'
 pruef "Language: rows from the script follow the switch" '[ "$(sed -n 3p <<<"$sprach_ergebnis")" = "['"'"'Gelöscht, aus dem Paket plasma-desktop wiederherstellbar'"'"'] | Wiederherstellen" ]'
+# p) Programs installed by hand: only an entry in the user's own folder, no package
+rm -f "$U/"*.desktop "$PE_APPS/"*.desktop "$PE_FPAPPS/"*.desktop "$W/aufruf" "$HOME/.config/clearout/language" "$HOME/.local/state/clearout/menu-copies"; unset KD_REST
+L="$HOME/.local"; mkdir -p "$L/bin" "$L/opt/BigEngine-5.9/bin" "$L/opt/Other" "$L/share/godot" "$HOME/.config/autostart" "$HOME/.config/systemd/user" "$HOME/Downloads/Some Setup" "$HOME/Projekt"
+prog_datei() { printf '#!/bin/sh\n' > "$1"; chmod +x "$1"; }
+eintrag() { printf '[Desktop Entry]\nType=Application\nName=%s\nExec=%s\n' "$2" "$3" > "$U/$1.desktop"; }
+liste_hat() { grep -q -F -- " $1 " "$W/log"; }   # path offered in the dialog
+prog_datei "$L/bin/godot"; prog_datei "$L/bin/uv"; prog_datei "$L/opt/BigEngine-5.9/bin/Editor"; prog_datei "$HOME/Downloads/Some Setup/run"; echo x > "$HOME/Projekt/tool.py"; echo x > "$L/share/godot/save"
+ln -s "$L/opt/BigEngine-5.9/bin/Editor" "$L/bin/bigedit"
+eintrag org.godotengine.Godot "Godot Engine" "$L/bin/godot %f"; eintrag big-engine-5.9 "Big Engine" "\"$L/opt/BigEngine-5.9/bin/Editor\" %f -x=1"
+eintrag "my tool" "My Tool" "env A=1 $L/bin/uv run --script \"$HOME/Projekt/tool.py\" %f"; eintrag setup "Setup" "\"$HOME/Downloads/Some Setup/run\""
+eintrag hidden "Hidden" "x"; echo NoDisplay=true >> "$U/hidden.desktop"; eintrag clearout Clearout "/x/clearout"; eintrag godot-url "Godot links" "$L/bin/godot --url %u"; eintrag godot4 "Godot 4" "$L/bin/godot4"
+cp "$U/godot-url.desktop" "$HOME/.config/autostart/"; printf '[Service]\nExecStart=%s --serve\n' "$L/bin/godot" > "$HOME/.config/systemd/user/helper.service"
+chmod 755 "$U/setup.desktop"; vorher=$(cat "$U/org.godotengine.Godot.desktop")
+"$hier/clearout" --menu; G="$U/org.godotengine.Godot.desktop"
+pruef "By hand: the entry gets Remove program" 'grep -q "^Actions=ClearoutRemove;$" "$G" && grep -q "^Exec=/x/clearout \"$G\"$" "$G" && ! grep -q "^X-Clearout-Menu" "$G"'
+pruef "By hand: apart from the action the entry is unchanged" '[ "$(sed -e "/^Actions=ClearoutRemove;$/d" -e "/^\[Desktop Action ClearoutRemove\]$/,\$d" "$G")" = "$vorher" ] && [ -x "$U/setup.desktop" ]'
+pruef "By hand: hidden entries and Clearout itself get none" '! grep -q ClearoutRemove "$U/hidden.desktop" "$U/clearout.desktop"'
+stand=$(stat -c "%n %i %.9Y" "$U" "$U/"*); "$hier/clearout" --menu-own
+pruef "By hand: a second run writes nothing (the path unit comes to rest)" '[ "$stand" = "$(stat -c "%n %i %.9Y" "$U" "$U/"*)" ]'
+"$hier/clearout" --menu
+pruef "By hand: rebuilding the copies keeps the entry" '[ -e "$G" ] && [ "$(grep -c "^\[Desktop Action ClearoutRemove\]" "$G")" = 1 ]'
+KD_ANTWORT=nein "$hier/clearout" "$G"
+pruef "By hand: Cancel deletes nothing" '[ -e "$G" ] && [ -e "$L/bin/godot" ]'
+: > "$W/log"; rm -f "$W/systemctl"; "$hier/clearout" "$G"
+pruef "By hand: program and entry are gone" '[ ! -e "$L/bin/godot" ] && [ ! -e "$G" ] && [ ! -e "$W/aufruf" ]'
+pruef "By hand: what started it goes too (entry, autostart, service)" '[ ! -e "$U/godot-url.desktop" ] && [ ! -e "$HOME/.config/autostart/godot-url.desktop" ] && [ ! -e "$HOME/.config/systemd/user/helper.service" ] && grep -q "disable --now helper.service" "$W/systemctl"'
+pruef "By hand: a program with a similar name stays" '[ -e "$U/godot4.desktop" ]'
+pruef "By hand: data is offered but not ticked" 'liste_hat "$L/share/godot" && [ -e "$L/share/godot/save" ]'
+"$hier/clearout" appstream://big-engine-5.9
+pruef "By hand: program folder and link are gone (through appstream too), the neighbour stays" '[ ! -e "$L/opt/BigEngine-5.9" ] && [ ! -L "$L/bin/bigedit" ] && [ -d "$L/opt/Other" ] && [ ! -e "$U/big-engine-5.9.desktop" ]'
+: > "$W/log"; "$hier/clearout" "$U/my tool.desktop"
+pruef "By hand: script in a project folder: only the entry goes, script and interpreter stay" '[ ! -e "$U/my tool.desktop" ] && [ -e "$HOME/Projekt/tool.py" ] && [ -e "$L/bin/uv" ] && grep -q "Projekt/tool.py" "$W/log"'
+eintrag moved Moved "$L/bin/uv run --script \"$HOME/Projekt/moved away.py\""; "$hier/clearout" "$U/moved.desktop"
+pruef "By hand: the script is gone: the interpreter still stays" '[ -e "$L/bin/uv" ] && [ ! -e "$U/moved.desktop" ]'
+: > "$W/log"; KD_REST="$HOME/Projekt" "$hier/clearout" "$U/setup.desktop"
+pruef "By hand: a path that was not offered is never deleted; no download folder set up: home is not taken for one" '[ -e "$HOME/Projekt/tool.py" ] && [ -e "$HOME/Downloads/Some Setup/run" ] && ! liste_hat "$HOME/Downloads"'
+eintrag voices "Voices" "\"$HOME/Downloads/Some Setup/run\""; : > "$W/log"; DL="$HOME/Downloads" "$hier/clearout" "$U/voices.desktop"
+pruef "By hand: folder in Downloads is offered unticked, the program in it is gone" 'liste_hat "$HOME/Downloads/Some Setup" && [ -d "$HOME/Downloads/Some Setup" ] && [ ! -e "$HOME/Downloads/Some Setup/run" ]'
+prog_datei "$HOME/Projekt/run"; eintrag dots "Dots" "$HOME/Downloads/../Projekt/run"; : > "$W/log"; DL="$HOME/Downloads" "$hier/clearout" "$U/dots.desktop"
+pruef "By hand: .. does not lead out of the program folders" '[ -e "$HOME/Projekt/run" ] && ! grep -q -- --checklist "$W/log"'
+mkdir -p "$L/opt/locked/sub"; prog_datei "$L/opt/locked/sub/locked"; chmod 555 "$L/opt/locked/sub"; eintrag locked Locked "$L/opt/locked/sub/locked"; : > "$W/log"; "$hier/clearout" "$U/locked.desktop"; chmod 755 "$L/opt/locked/sub"
+pruef "By hand: if deleting fails there is an error and the entry stays" '[ -e "$U/locked.desktop" ] && grep -q -- "--error Not everything worked" "$W/log"'
+# The user's own version of a packaged entry: gets the action, removes the package, goes with it
+printf '[Desktop Entry]\nName=Fake\nExec=f\n' > "$PE_APPS/fakeapp.desktop"; eintrag fakeapp "My Fake" "$L/bin/wrapper"; rm -f "$W/removed"
+"$hier/clearout" --menu-own; pruef "Own version of a packaged entry: gets the action" 'grep -q ClearoutRemove "$U/fakeapp.desktop"'
+printf '#!/usr/bin/env bash\n[ "$1" = pacman ] && rm -f "$PE_APPS/fakeapp.desktop"\nexec "$@"\n' > "$w/bin/pkexec"
+KD_REST="" "$hier/clearout" "$U/fakeapp.desktop"
+pruef "Own version of a packaged entry: the package is removed, no dead entry stays" 'grep -q -- "-Rns --noconfirm fakeapp" "$W/aufruf" && [ ! -e "$U/fakeapp.desktop" ]'
 exit $fehler

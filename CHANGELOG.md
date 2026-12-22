@@ -5,8 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Right-click any program in the start menu → **Remove program …**, not only programs with AppStream metadata. A systemd user path unit rebuilds these entries whenever programs are installed, updated or removed. Entries you edited yourself are left alone.
+- Programs you installed by hand (Godot, Unreal Engine, AppImages, ...) get **Remove program …** too. Clearout works out from the menu entry which files belong to the program and shows them before anything is deleted: program files are ticked, settings and data are not. Entries, autostart files and user services that start the program go along. New entries are picked up by a second path unit, `clearout-own.path`.
+- Programs that other packages still need can be removed: Clearout lists those packages and removes them along with it after you confirm. It refuses when the desktop or the system would go with it (for example `kwin`, `plasma-workspace`).
+
 ### Fixed
 
+- Removing a program whose start menu entry you had changed yourself left a dead entry behind.
 - The logo was missing in the start menu after a fresh install. `install.sh` no longer writes an icon cache to `~/.local/share/icons/hicolor` and removes one left by an older version, because KDE did not find the logo with it.
 
 ## [0.3.0] - 2026-12-04

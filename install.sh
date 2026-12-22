@@ -83,5 +83,54 @@ if [ -e /usr/share/applications/com.shellyorg.shelly.desktop ]; then
   sed 's|^Exec=/usr/bin/shelly-ui %u$|Exec='"$bin"'/clearout-shelly %u|' \
     /usr/share/applications/com.shellyorg.shelly.desktop > "$apps/com.shellyorg.shelly.desktop"
 fi
-"$bin/clearout" --menu   # start menu right-click "Delete permanently …" for desktop components
+"$bin/clearout" --menu   # start menu right-click: "Remove program …" on every program
+
+# Rebuild those entries whenever programs are installed, updated or removed.
+# To undo: systemctl --user disable --now clearout-menu.path clearout-own.path, then delete the four files.
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user; mkdir -p "$units"
+cat > "$units/clearout-menu.service" <<UNIT
+[Unit]
+Description=Clearout: update the start menu entries for removing programs
+
+[Service]
+Type=oneshot
+# let pacman or flatpak finish first
+ExecStartPre=/usr/bin/sleep 3
+ExecStart=$bin/clearout --menu
+UNIT
+cat > "$units/clearout-menu.path" <<UNIT
+[Unit]
+Description=Clearout: notice installed and removed programs
+
+[Path]
+PathChanged=/usr/share/applications
+PathChanged=/var/lib/flatpak/exports/share/applications
+PathChanged=$HOME/.local/share/flatpak/exports/share/applications
+
+[Install]
+WantedBy=default.target
+UNIT
+# Programs installed by hand put their entry into the user's own folder. This needs its own unit: "--menu" rewrites the
+# copies in that folder and would start itself again and again, "--menu-own" only writes entries that lack the action.
+cat > "$units/clearout-own.service" <<UNIT
+[Unit]
+Description=Clearout: add the action for removing programs to entries of programs installed by hand
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 3
+ExecStart=$bin/clearout --menu-own
+UNIT
+cat > "$units/clearout-own.path" <<UNIT
+[Unit]
+Description=Clearout: notice programs installed by hand
+
+[Path]
+PathChanged=$apps
+
+[Install]
+WantedBy=default.target
+UNIT
+systemctl --user daemon-reload 2>/dev/null && systemctl --user enable --now clearout-menu.path clearout-own.path 2>/dev/null ||
+  echo "Note: the start menu entries are not updated automatically (systemd user session not reachable). Run install.sh again after installing programs."
 echo "Done."
