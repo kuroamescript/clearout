@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Clearout has no launcher anymore, neither in the start menu nor on the desktop: everything is done by right-click. `install.sh` removes the desktop icon of older versions.
+
+### Removed
+
+- The selection window with its program list and Files tab, and with it the language field: dialogs follow the system language. PyQt6 is no longer needed.
+- Restoring deleted desktop components. To get one back, remove its block from `/etc/pacman.conf` and reinstall `plasma-desktop`.
+
 ### Added
 
 - Right-click any program in the start menu → **Remove program …**, not only programs with AppStream metadata. A systemd user path unit rebuilds these entries whenever programs are installed, updated or removed. Entries you edited yourself are left alone.
@@ -13,6 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- **Remove program …** did nothing for programs that KDE starts over D-Bus, such as Spectacle or KWalletManager.
+- When no settings or data were left behind, the script stopped before the closing message, so a failed removal showed no error either.
+- Data of a Flatpak that could not be removed was offered for deletion as a leftover.
+- The leftover list showed full paths instead of `~`.
 - Removing a program whose start menu entry you had changed yourself left a dead entry behind.
 - The logo was missing in the start menu after a fresh install. `install.sh` no longer writes an icon cache to `~/.local/share/icons/hicolor` and removes one left by an older version, because KDE did not find the logo with it.
 

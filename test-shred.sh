@@ -75,20 +75,12 @@ pruef "Hard link: the other name stays as an empty file, the data is gone" '[ ! 
 echo x > "$w/d/de.txt"; : > "$KD_LOG"
 LANG=de_DE.UTF-8 "$hier/clearout-shred" "$w/d/de.txt" 2>/dev/null
 pruef "German system language: German dialog and message" 'grep -q "Endgültig löschen" "$KD_LOG" && grep -q "Fertig: 1" "$KD_LOG"'
-# The language chosen in the Clearout window beats the system language, both ways
-mkdir -p "$XDG_CONFIG_HOME/clearout"; echo en > "$XDG_CONFIG_HOME/clearout/language"; echo x > "$w/d/en.txt"; : > "$KD_LOG"
-LANG=de_DE.UTF-8 "$hier/clearout-shred" "$w/d/en.txt" 2>/dev/null
-pruef "Saved English beats a German system" 'grep -q "Done: 1" "$KD_LOG" && ! grep -q "Fertig" "$KD_LOG"'
-echo de > "$XDG_CONFIG_HOME/clearout/language"; echo x > "$w/d/de2.txt"; : > "$KD_LOG"
-"$hier/clearout-shred" "$w/d/de2.txt" 2>/dev/null
-pruef "Saved German beats an English system" 'grep -q "Fertig: 1" "$KD_LOG"'
-rm -f "$XDG_CONFIG_HOME/clearout/language"
 # install.sh in a fake home with stand-ins: replaces a 0.1.0 installation and leaves the user's own entries alone
 I="$w/inst"; A="$I/.local/share/applications"; mkdir -p "$w/inst-stubs" "$I/.local/bin" "$A" "$I/Schreibtisch" "$I/.local/share/kio/servicemenus"
 for t in xdg-mime kbuildsycoca6 gtk-update-icon-cache systemctl; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$AUFRUFE"\n' "$t" > "$w/inst-stubs/$t"; done
 printf '#!/usr/bin/env bash\necho "$HOME/Schreibtisch"\n' > "$w/inst-stubs/xdg-user-dir"; printf '#!/usr/bin/env bash\nexit 1\n' > "$w/inst-stubs/pacman"
 chmod +x "$w/inst-stubs/"*
-touch "$I/.local/bin/programm-entfernen" "$I/.local/share/kio/servicemenus/sicher-loeschen.desktop" "$A/programm-entfernen.desktop" "$I/Schreibtisch/Aufräumen.desktop"
+touch "$I/.local/bin/programm-entfernen" "$I/.local/bin/clearout-window" "$I/.local/share/kio/servicemenus/sicher-loeschen.desktop" "$A/programm-entfernen.desktop" "$I/Schreibtisch/Aufräumen.desktop" "$I/Schreibtisch/Clearout.desktop"
 printf '[Desktop Entry]\nX-Programm-Entfernen-Menue=true\n' > "$A/old-copy.desktop"; printf '[Desktop Entry]\nName=Mine\n' > "$A/mine.desktop"
 mkdir -p "$I/.local/share/icons/hicolor"; touch "$I/.local/share/icons/hicolor/icon-theme.cache"
 : > "$AUFRUFE"; HOME="$I" PATH="$w/inst-stubs:$PATH" "$hier/install.sh" >/dev/null 2>&1; rc=$?
@@ -97,7 +89,8 @@ pruef "install.sh: start menu entries are rebuilt when programs come or go" 'gre
 pruef "install.sh: no icon cache that hides the logo from KDE" '[ ! -e "$I/.local/share/icons/hicolor/icon-theme.cache" ] && ! grep -q "^gtk-update-icon-cache" "$AUFRUFE"'
 pruef "install.sh: files of 0.1.0 are gone" '[ ! -e "$I/.local/bin/programm-entfernen" ] && [ ! -e "$I/.local/share/kio/servicemenus/sicher-loeschen.desktop" ] && [ ! -e "$A/programm-entfernen.desktop" ] && [ ! -e "$I/Schreibtisch/Aufräumen.desktop" ] && [ ! -e "$A/old-copy.desktop" ]'
 pruef "install.sh: the user's own menu entry stays" '[ -e "$A/mine.desktop" ]'
-pruef "install.sh: programs, logo, menus and launchers are in place" '[ -x "$I/.local/bin/clearout" ] && [ -x "$I/.local/bin/clearout-shred" ] && [ -x "$I/.local/bin/clearout-window" ] && [ -s "$I/.local/share/icons/hicolor/scalable/apps/clearout.svg" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-shred.desktop" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-remove.desktop" ] && [ -x "$I/Schreibtisch/Clearout.desktop" ] && grep -q "^MimeType=x-scheme-handler/appstream;" "$A/clearout.desktop"'
-pruef "install.sh: one logo everywhere" '! grep -r -h "^Icon=" "$A/clearout.desktop" "$I/Schreibtisch/Clearout.desktop" "$I/.local/share/kio/servicemenus/" | grep -v -x "Icon=clearout"'
+pruef "install.sh: programs, logo, menus and launchers are in place" '[ -x "$I/.local/bin/clearout" ] && [ -x "$I/.local/bin/clearout-shred" ] && [ ! -e "$I/.local/bin/clearout-window" ] && [ -s "$I/.local/share/icons/hicolor/scalable/apps/clearout.svg" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-shred.desktop" ] && [ -e "$I/.local/share/kio/servicemenus/clearout-remove.desktop" ] && grep -q "^MimeType=x-scheme-handler/appstream;" "$A/clearout.desktop"'
+pruef "install.sh: no launcher in the start menu or on the desktop" 'grep -q "^NoDisplay=true$" "$A/clearout.desktop" && [ ! -e "$I/Schreibtisch/Clearout.desktop" ]'
+pruef "install.sh: one logo everywhere" '! grep -r -h "^Icon=" "$A/clearout.desktop" "$I/.local/share/kio/servicemenus/" | grep -v -x "Icon=clearout"'
 pruef "install.sh: start menu links go to Clearout" 'grep -q "xdg-mime default clearout.desktop x-scheme-handler/appstream" "$AUFRUFE"'
 exit $fehler

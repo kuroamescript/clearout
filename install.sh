@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Installs Clearout for the current user: programs, icons, launchers, Dolphin menus and the start menu hook.
+# Installs Clearout for the current user: programs, icon, right-click menus and the start menu hook. No launcher of its own.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$HOME/.local/bin; apps=$HOME/.local/share/applications; menus=$HOME/.local/share/kio/servicemenus
 desk=$(xdg-user-dir DESKTOP)
-mkdir -p "$bin" "$apps" "$menus" "$desk"
+mkdir -p "$bin" "$apps" "$menus"
+
+# Up to 0.3.0 there was a launcher on the desktop
+rm -f "$desk/Clearout.desktop"
 
 # Version 0.1.0 used German file names: remove them so no entry points to a program that is gone
 rm -f "$bin"/{sicher-loeschen,programm-entfernen,programm-entfernen-fenster,shelly-weiche} \
@@ -16,7 +19,7 @@ grep -l -s '^X-Programm-Entfernen-Menue=true' "$apps"/*.desktop | xargs -r -d '\
 
 install -Dm755 "$here/clearout" "$bin/clearout"
 install -Dm755 "$here/clearout-shred" "$bin/clearout-shred"
-install -Dm755 "$here/clearout-window" "$bin/clearout-window"
+rm -f "$bin/clearout-window"   # the selection window of 0.3.0 and older
 
 install -Dm644 "$here/icons/clearout.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/clearout.svg"
 # No icon cache here: KDE then no longer finds the SVG. Remove one that an older version wrote.
@@ -50,31 +53,18 @@ Exec=$bin/clearout %F
 MENU
 chmod +x "$menus/clearout-shred.desktop" "$menus/clearout-remove.desktop"
 
-starter() { # file Exec extra-lines
-  cat > "$1" <<APP
+# Hidden (NoDisplay): only handles appstream:// links ("Uninstall or Manage Add-Ons" in the start menu).
+# To undo: xdg-mime default org.kde.discover.urlhandler.desktop x-scheme-handler/appstream
+cat > "$apps/clearout.desktop" <<APP
 [Desktop Entry]
 Type=Application
 Name=Clearout
-Comment=Remove programs and securely delete files
-Comment[de]=Programme entfernen und Dateien sicher löschen
 Icon=clearout
-Exec=$2
+Exec=$bin/clearout %u
 Terminal=false
-Categories=Utility;
-Actions=Files;
-$3
-[Desktop Action Files]
-Name=Delete files securely
-Name[de]=Dateien sicher löschen
-Icon=clearout
-Exec=$bin/clearout --files
+NoDisplay=true
+MimeType=x-scheme-handler/appstream;
 APP
-  chmod +x "$1"; }
-# The menu launcher also handles appstream:// links ("Uninstall or Manage Add-Ons" in the start menu).
-# It must not be NoDisplay, or KDE skips it and picks another handler such as Shelly.
-# To undo: xdg-mime default org.kde.discover.urlhandler.desktop x-scheme-handler/appstream
-starter "$apps/clearout.desktop" "$bin/clearout %u" $'MimeType=x-scheme-handler/appstream;\nInitialPreference=100\n'
-starter "$desk/Clearout.desktop" "$bin/clearout" ""
 xdg-mime default clearout.desktop x-scheme-handler/appstream
 # With Shelly installed KDE still opens Shelly for these links: a user copy of its launcher sends them to Clearout.
 # To undo: delete ~/.local/share/applications/com.shellyorg.shelly.desktop
