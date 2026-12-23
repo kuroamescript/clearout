@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-23
 
 ### Changed
 
@@ -28,6 +28,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The leftover list showed full paths instead of `~`.
 - Removing a program whose start menu entry you had changed yourself left a dead entry behind.
 - The logo was missing in the start menu after a fresh install. `install.sh` no longer writes an icon cache to `~/.local/share/icons/hicolor` and removes one left by an older version, because KDE did not find the logo with it.
+
+### Upgrading
+
+- If you deleted desktop components with an older version and want them back, restore them **before** you upgrade: this version has no Restore anymore.
+- Then run `git pull` and `./install.sh`. It removes the window and the desktop icon.
 
 ## [0.3.0] - 2026-12-04
 
@@ -75,6 +80,7 @@ First release.
 - The confirmation dialog warns about files with hard links.
 - The root scripts use a fixed path to `/etc/pacman.conf`, accept only `plasma-desktop` and check every file against `pacman -Qlq`.
 
+[0.4.0]: https://github.com/kuroamescript/clearout/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/kuroamescript/clearout/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kuroamescript/clearout/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kuroamescript/clearout/releases/tag/v0.1.0

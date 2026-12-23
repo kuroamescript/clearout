@@ -8,7 +8,7 @@ Clearout has no launcher of its own. It lives in the right-click menus you alrea
 
 The dialogs are in English and German and follow your system language.
 
-**Version 0.3.0** · [Changelog](CHANGELOG.md)
+**Version 0.4.0** · [Changelog](CHANGELOG.md)
 
 ## What it does
 
